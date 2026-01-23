@@ -6,6 +6,7 @@ import {
   useEffect,
   useState,
   useRef,
+  useCallback,
   ReactNode,
 } from "react";
 import { LoginModal } from "@/components/ui/login-modal";
@@ -29,6 +30,7 @@ interface AuthContextType {
   openLoginModal: () => void;
   requireAuth: (action: () => void) => void;
   refreshUser: () => void;
+  updateUserStats: (updates: Partial<UserStats>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -37,10 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const pendingActionRef = useRef<(() => void) | null>(null);
+  const initialFetchDoneRef = useRef(false);
 
   useEffect(() => {
+    if (initialFetchDoneRef.current) return;
+    initialFetchDoneRef.current = true;
+
     fetch("/api/auth/me")
       .then((res) => res.json())
       .then((data) => {
@@ -48,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [refreshTrigger]);
+  }, []);
 
   useEffect(() => {
     if (user && pendingActionRef.current) {
@@ -58,24 +63,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user]);
 
-  const openLoginModal = () => setIsModalOpen(true);
+  const openLoginModal = useCallback(() => setIsModalOpen(true), []);
 
-  const requireAuth = (action: () => void) => {
-    if (user) {
-      action();
-    } else {
-      pendingActionRef.current = action;
-      openLoginModal();
-    }
-  };
+  const requireAuth = useCallback(
+    (action: () => void) => {
+      if (user) {
+        action();
+      } else {
+        pendingActionRef.current = action;
+        openLoginModal();
+      }
+    },
+    [user, openLoginModal]
+  );
 
-  const refreshUser = () => {
-    setRefreshTrigger((prev) => prev + 1);
-  };
+  const refreshUser = useCallback(() => {
+    fetch("/api/auth/me")
+      .then((res) => res.json())
+      .then((data) => {
+        setUser(data.user);
+      })
+      .catch(console.error);
+  }, []);
+
+  const updateUserStats = useCallback((updates: Partial<UserStats>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        stats: {
+          ...prev.stats,
+          ...updates,
+        },
+      };
+    });
+  }, []);
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, openLoginModal, requireAuth, refreshUser }}
+      value={{
+        user,
+        loading,
+        openLoginModal,
+        requireAuth,
+        refreshUser,
+        updateUserStats,
+      }}
     >
       {children}
       <LoginModal

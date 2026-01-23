@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { useParams, notFound, useRouter } from "next/navigation";
+import React, { useState, useEffect, use } from "react";
+import { useRouter } from "next/navigation";
 import { Header } from "@/components/ui/header";
 import { Footer } from "@/components/ui/footer";
 import { useAuth } from "@/components/auth-provider";
-import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { Game, Review } from "@/lib/types";
 import { GameHero } from "@/components/game-details/game-hero";
 import { GameStats } from "@/components/game-details/game-stats";
@@ -40,11 +40,14 @@ interface Suggestion {
   createdAt: string;
 }
 
-export default function GameDetailsPage() {
+export default function GameDetailsPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
+  const params = use(props.params);
   const router = useRouter();
-  const params = useParams();
-  const slug = params.slug as string;
-  const { user, requireAuth, refreshUser } = useAuth();
+  const slug = params.slug;
+  const { user, requireAuth } = useAuth();
+
   const [game, setGame] = useState<Game | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -60,12 +63,10 @@ export default function GameDetailsPage() {
   const [votedIds, setVotedIds] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // Pending Status
   const [hasVotedApproval, setHasVotedApproval] = useState(false);
   const [approvalVotes, setApprovalVotes] = useState(0);
   const [approvalError, setApprovalError] = useState("");
 
-  // Determine if the current user submitted this game
   const isSubmitter =
     user?.id && game?.submitterId && user.id === game.submitterId;
 
@@ -97,51 +98,68 @@ export default function GameDetailsPage() {
     };
   }, [slug, router]);
 
-  // Fetch User Status & Suggestions
+  // Fetch Suggestions
   useEffect(() => {
-    let mounted = true;
+    if (!slug) return;
 
-    const loadUserData = async () => {
+    const fetchSuggestions = async () => {
       try {
         const res = await fetch(`/api/games/${slug}/suggestions`);
         const data = await res.json();
-        if (mounted && data.suggestions) {
+        if (data.suggestions) {
           setSuggestions(data.suggestions);
           setVotedIds(data.votedIds || []);
         }
       } catch (e) {
         console.error(e);
       }
+    };
 
-      if (user) {
-        try {
-          const res = await fetch(`/api/games/${slug}/status`);
-          const data = await res.json();
-          if (mounted) {
-            setFavorited(data.favorited);
-            setOwned(data.owned);
-            if (data.review) {
-              setMyReview(data.review);
-            }
-            setStatusLoaded(true);
+    fetchSuggestions();
+  }, [slug]);
+
+  // Fetch User Status
+  useEffect(() => {
+    if (!user || !slug) return;
+
+    let mounted = true;
+
+    const fetchUserStatus = async () => {
+      // Moved setStatusLoaded(false) inside the async function
+      // to avoid synchronous state updates during the effect execution
+      setStatusLoaded(false);
+
+      try {
+        const res = await fetch(`/api/games/${slug}/status`);
+        const data = await res.json();
+        if (mounted) {
+          setFavorited(data.favorited);
+          setOwned(data.owned);
+          if (data.review) {
+            setMyReview(data.review);
           }
-        } catch (e) {
-          console.error(e);
-          if (mounted) setStatusLoaded(true);
+          setStatusLoaded(true);
         }
-      } else {
-        if (mounted) setStatusLoaded(true);
+      } catch (e) {
+        console.error(e);
+        if (mounted) {
+          setStatusLoaded(true);
+        }
       }
     };
 
-    if (slug) {
-      loadUserData();
-    }
+    fetchUserStatus();
 
     return () => {
       mounted = false;
     };
-  }, [user, slug]);
+  }, [slug, user]);
+
+  // Reset user-specific state locally when user logs out
+  const statusLoaded_ = !user ? true : statusLoaded;
+  const favorited_ = !user ? false : favorited;
+  const owned_ = !user ? false : owned;
+  const myReview_ = !user ? null : myReview;
 
   const toggleOwned = () =>
     requireAuth(async () => {
@@ -150,7 +168,6 @@ export default function GameDetailsPage() {
       });
       const data = await res.json();
       setOwned(data.owned);
-      refreshUser();
     });
 
   const toggleFavorite = () =>
@@ -160,7 +177,6 @@ export default function GameDetailsPage() {
       });
       const data = await res.json();
       setFavorited(data.favorited);
-      refreshUser();
     });
 
   const handleAddToList = () => {
@@ -176,7 +192,6 @@ export default function GameDetailsPage() {
 
     if (res.ok) {
       setMyReview(null);
-      refreshUser();
       setIsDeleteReviewModalOpen(false);
       window.location.reload();
     }
@@ -198,10 +213,11 @@ export default function GameDetailsPage() {
 
         const data = await res.json();
         if (data.status !== "pending") {
-          const refreshRes = await fetch(`/api/games/${slug}/suggestions`);
-          const refreshData = await refreshRes.json();
-          if (refreshData.suggestions) {
-            setSuggestions(refreshData.suggestions);
+          const suggestionsRes = await fetch(`/api/games/${slug}/suggestions`);
+          const suggestionsData = await suggestionsRes.json();
+          if (suggestionsData.suggestions) {
+            setSuggestions(suggestionsData.suggestions);
+            setVotedIds(suggestionsData.votedIds || []);
           }
           if (data.status === "approved") window.location.reload();
         }
@@ -242,16 +258,16 @@ export default function GameDetailsPage() {
     );
   }
 
-  if (!game) return notFound();
+  if (!game) return null;
 
   return (
     <div className="flex flex-col min-h-screen font-sans bg-background">
       <Header />
       <GameHero
         game={game}
-        statusLoaded={statusLoaded}
-        owned={owned}
-        favorited={favorited}
+        statusLoaded={statusLoaded_}
+        owned={owned_}
+        favorited={favorited_}
         toggleOwned={toggleOwned}
         toggleFavorite={toggleFavorite}
         onAddToList={handleAddToList}
@@ -280,7 +296,6 @@ export default function GameDetailsPage() {
                   {approvalVotes} / 5 Votes
                 </div>
 
-                {/* Voting Buttons: Hidden for submitter */}
                 {!isSubmitter && (
                   <>
                     {hasVotedApproval ? (
@@ -349,10 +364,9 @@ export default function GameDetailsPage() {
             <GameReviews
               game={game}
               initialReviews={game.reviews}
-              initialMyReview={myReview}
+              initialMyReview={myReview_}
               currentUser={user}
               requireAuth={requireAuth}
-              refreshUser={refreshUser}
               onDeleteReview={() => setIsDeleteReviewModalOpen(true)}
             />
           </div>

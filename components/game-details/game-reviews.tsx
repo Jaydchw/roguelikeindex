@@ -25,7 +25,6 @@ interface GameReviewsProps {
   initialMyReview: Review | null;
   currentUser: { id: string; name: string | null } | null;
   requireAuth: (action: () => void) => void;
-  refreshUser: () => void;
   onDeleteReview: () => void;
 }
 
@@ -35,7 +34,6 @@ export function GameReviews({
   initialMyReview,
   currentUser,
   requireAuth,
-  refreshUser,
   onDeleteReview,
 }: GameReviewsProps) {
   const [reviewsList, setReviewsList] = useState<Review[]>(initialReviews);
@@ -71,7 +69,6 @@ export function GameReviews({
     if (initialMyReview) {
       setUserRating(initialMyReview.rating);
       setReviewText(initialMyReview.comment);
-      // Use null coalescing to preserve 0s but default to null if undefined/null
       setDifficulty(initialMyReview.difficulty ?? null);
       setReplayability(initialMyReview.replayability ?? null);
       setSynergyDepth(initialMyReview.synergyDepth ?? null);
@@ -126,7 +123,6 @@ export function GameReviews({
       setMyReview(data.review);
       setIsEditing(false);
       setIsReviewFormOpen(false);
-      refreshUser();
       window.location.reload();
     }
   };
@@ -244,7 +240,6 @@ export function GameReviews({
                             </div>
                           </div>
                           <Slider
-                            // Default visual to 5 if null, but state remains null
                             value={[stat.value ?? 5]}
                             onValueChange={(val) => stat.set(val[0])}
                             max={10}
