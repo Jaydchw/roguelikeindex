@@ -52,7 +52,7 @@ export function GameFilters({
   const narrativeTypes = ["None", "Environmental", "Light", "Story-Rich"];
 
   return (
-    <div className="sticky pr-2 space-y-8 top-24">
+    <div className="sticky pr-2 space-y-8 top-24 max-h-[calc(100vh-8rem)] overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-sm font-bold tracking-widest uppercase text-primary">
           <FunnelIcon size={16} weight="bold" /> Filters
