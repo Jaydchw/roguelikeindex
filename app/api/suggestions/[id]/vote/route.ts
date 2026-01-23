@@ -4,6 +4,7 @@ import { suggestions, suggestionVotes } from '@/lib/schema';
 import { eq, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
 import { applyChange } from '@/lib/suggestions';
+import { isValidVote } from '@/lib/validation';
 
 const APPROVAL_THRESHOLD = 3;
 
@@ -16,10 +17,16 @@ export async function POST(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const suggestionId = params.id;
-  const { vote } = await request.json(); 
+  
+  if (!suggestionId || typeof suggestionId !== 'string') {
+    return NextResponse.json({ error: 'Invalid suggestion ID' }, { status: 400 });
+  }
 
-  if (![1, -1].includes(vote)) {
-    return NextResponse.json({ error: 'Invalid vote' }, { status: 400 });
+  const body = await request.json();
+  const vote = body.vote;
+
+  if (!isValidVote(vote)) {
+    return NextResponse.json({ error: 'Invalid vote value' }, { status: 400 });
   }
 
   try {
@@ -52,7 +59,6 @@ export async function POST(
     await db.update(suggestions).set({ voteCount: newCount }).where(eq(suggestions.id, suggestionId));
 
     if (newCount >= APPROVAL_THRESHOLD) {
-        // Correctly type-cast for the shared helper
         await applyChange({
             gameId: suggestion.gameId,
             targetField: suggestion.targetField,

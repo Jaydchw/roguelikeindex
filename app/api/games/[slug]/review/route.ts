@@ -1,8 +1,18 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games, reviews } from '@/lib/schema';
-import { eq, and } from 'drizzle-orm';
+import { games, reviews, rateLimits } from '@/lib/schema';
+import { eq, and, lt } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
+import { 
+  sanitizeString,
+  isValidRating,
+  isValidStat,
+  isValidTimeFormat,
+  isValidNarrativePresence,
+  isValidCombatType,
+  isValidComment,
+  hasProfanity
+} from '@/lib/validation';
 
 const parseTime = (val: string | null): number | null => {
   if (!val) return null;
@@ -96,12 +106,110 @@ export async function POST(
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  const userId = user.id;
+  const RATE_LIMIT_WINDOW = 60 * 60 * 1000;
+  const MAX_ATTEMPTS = 10;
+  const now = new Date();
+  
+  await db.delete(rateLimits).where(
+    and(
+      eq(rateLimits.key, userId), 
+      eq(rateLimits.action, 'create_review'), 
+      lt(rateLimits.expiresAt, now)
+    )
+  );
+
+  const limitRecord = await db.select().from(rateLimits).where(
+    and(eq(rateLimits.key, userId), eq(rateLimits.action, 'create_review'))
+  ).get();
+
+  if (limitRecord) {
+    if (limitRecord.count >= MAX_ATTEMPTS) {
+       return NextResponse.json({ error: 'Too many reviews. Try again later.' }, { status: 429 });
+    }
+    await db.update(rateLimits)
+      .set({ count: limitRecord.count + 1 })
+      .where(eq(rateLimits.id, limitRecord.id));
+  } else {
+    await db.insert(rateLimits).values({
+      key: userId,
+      action: 'create_review',
+      count: 1,
+      expiresAt: new Date(now.getTime() + RATE_LIMIT_WINDOW),
+    });
+  }
+
   const json = await request.json();
-  const {
-    rating, comment, difficulty, replayability, synergyDepth, complexity,
-    rngReliance, userFriendliness, avgRunLength, timeToFirstWin, timeTo100,
-    narrativePresence, combatType
-  } = json;
+  
+  const rating = json.rating;
+  const comment = json.comment !== undefined ? sanitizeString(json.comment) : "";
+  const difficulty = json.difficulty;
+  const replayability = json.replayability;
+  const synergyDepth = json.synergyDepth;
+  const complexity = json.complexity;
+  const rngReliance = json.rngReliance;
+  const userFriendliness = json.userFriendliness;
+  const avgRunLength = json.avgRunLength ? sanitizeString(json.avgRunLength) : null;
+  const timeToFirstWin = json.timeToFirstWin ? sanitizeString(json.timeToFirstWin) : null;
+  const timeTo100 = json.timeTo100 ? sanitizeString(json.timeTo100) : null;
+  const narrativePresence = json.narrativePresence ? sanitizeString(json.narrativePresence) : null;
+  const combatType = json.combatType ? sanitizeString(json.combatType) : null;
+
+  if (!isValidRating(rating)) {
+    return NextResponse.json({ error: 'Rating must be between 1 and 5' }, { status: 400 });
+  }
+
+  if (!isValidComment(comment)) {
+    return NextResponse.json({ error: 'Comment is too long' }, { status: 400 });
+  }
+
+  if (hasProfanity(comment)) {
+    return NextResponse.json({ error: 'Comment contains inappropriate language' }, { status: 400 });
+  }
+
+  if (!isValidStat(difficulty)) {
+    return NextResponse.json({ error: 'Difficulty must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidStat(replayability)) {
+    return NextResponse.json({ error: 'Replayability must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidStat(synergyDepth)) {
+    return NextResponse.json({ error: 'Synergy depth must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidStat(complexity)) {
+    return NextResponse.json({ error: 'Complexity must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidStat(rngReliance)) {
+    return NextResponse.json({ error: 'RNG reliance must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidStat(userFriendliness)) {
+    return NextResponse.json({ error: 'User friendliness must be between 0 and 10' }, { status: 400 });
+  }
+
+  if (!isValidTimeFormat(avgRunLength)) {
+    return NextResponse.json({ error: 'Invalid time format for average run length (use format like 30m or 2h)' }, { status: 400 });
+  }
+
+  if (!isValidTimeFormat(timeToFirstWin)) {
+    return NextResponse.json({ error: 'Invalid time format for time to first win (use format like 15h or 30m)' }, { status: 400 });
+  }
+
+  if (!isValidTimeFormat(timeTo100)) {
+    return NextResponse.json({ error: 'Invalid time format for time to 100% (use format like 80h or 30m)' }, { status: 400 });
+  }
+
+  if (!isValidNarrativePresence(narrativePresence)) {
+    return NextResponse.json({ error: 'Invalid narrative presence value' }, { status: 400 });
+  }
+
+  if (!isValidCombatType(combatType)) {
+    return NextResponse.json({ error: 'Invalid combat type value' }, { status: 400 });
+  }
 
   const game = await db.select({ id: games.id }).from(games).where(eq(games.slug, params.slug)).get();
   if (!game) return NextResponse.json({ error: 'Game not found' }, { status: 404 });
@@ -113,8 +221,8 @@ export async function POST(
     userId: user.id,
     gameId: game.id,
     date: new Date().toISOString(),
-    rating: rating || 0,
-    comment: comment || "",
+    rating: rating,
+    comment: comment,
     
     difficulty: difficulty ?? null,
     replayability: replayability ?? null,

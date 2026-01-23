@@ -3,10 +3,26 @@ import { db } from '@/lib/db';
 import { users } from '@/lib/schema';
 import { verifyPassword, signToken } from '@/lib/auth';
 import { eq } from 'drizzle-orm';
+import { sanitizeString, isValidEmail } from '@/lib/validation';
 
 export async function POST(req: Request) {
   try {
-    const { email, password } = await req.json();
+    const body = await req.json();
+    
+    const email = sanitizeString(body.email);
+    const password = body.password;
+
+    if (!email || !password) {
+      return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
+    }
+
+    if (!isValidEmail(email)) {
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+    }
+
+    if (typeof password !== 'string' || password.length === 0) {
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+    }
 
     const user = await db.select().from(users).where(eq(users.email, email)).get();
     if (!user) {

@@ -10,8 +10,12 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    const { password } = await req.json();
-    if (!password) return NextResponse.json({ error: 'Password required' }, { status: 400 });
+    const body = await req.json();
+    const password = body.password;
+    
+    if (!password || typeof password !== 'string' || password.length === 0) {
+      return NextResponse.json({ error: 'Password required' }, { status: 400 });
+    }
 
     const currentUserRecord = await db.select().from(users).where(eq(users.id, user.id)).get();
     if (!currentUserRecord) return NextResponse.json({ error: 'User not found' }, { status: 404 });

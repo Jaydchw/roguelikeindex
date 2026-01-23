@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { listItems, lists } from '@/lib/schema';
 import { eq, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
+import { sanitizeString } from '@/lib/validation';
 
 export async function POST(
   request: Request,
@@ -13,10 +14,18 @@ export async function POST(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    const { gameId } = await request.json();
+    const body = await request.json();
+    const gameId = sanitizeString(body.gameId);
     const listId = params.id;
 
-    // Verify ownership of the list
+    if (!gameId || typeof gameId !== 'string') {
+      return NextResponse.json({ error: 'Invalid game ID' }, { status: 400 });
+    }
+
+    if (!listId || typeof listId !== 'string') {
+      return NextResponse.json({ error: 'Invalid list ID' }, { status: 400 });
+    }
+
     const list = await db.select().from(lists)
       .where(and(eq(lists.id, listId), eq(lists.userId, user.id)))
       .get();

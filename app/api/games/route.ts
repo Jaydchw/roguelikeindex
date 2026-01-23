@@ -1,10 +1,16 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games, gamesToTags, tags, gameBlobs } from '@/lib/schema';
-import { and, eq, gte, inArray, like, desc, asc, count } from 'drizzle-orm';
+import { games, gameBlobs, rateLimits, gamesToTags, tags } from '@/lib/schema';
+import { and, eq, gte, inArray, like, desc, asc, count, lt } from 'drizzle-orm';
 import { unstable_cache } from 'next/cache';
 import { getCurrentUser } from '@/lib/get-user';
-import { containsProfanity } from '@/lib/profanity';
+import { 
+  sanitizeString,
+  isValidTitle,
+  isValidDescription,
+  isValidSteamAppId,
+  hasProfanity 
+} from '@/lib/validation';
 
 export const revalidate = 60;
 
@@ -23,13 +29,35 @@ async function processImage(entry: FormDataEntryValue | null): Promise<Buffer | 
   try {
     if (typeof entry === 'object' && 'arrayBuffer' in entry) {
       const arrayBuffer = await entry.arrayBuffer();
+      if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+        return null;
+      }
       return Buffer.from(arrayBuffer);
     }
     
     if (typeof entry === 'string' && entry.startsWith('http')) {
+      try {
+        const url = new URL(entry);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+          return null;
+        }
+        
+        const allowedDomains = ['.steamstatic.com', '.steampowered.com'];
+        const isAllowed = allowedDomains.some(domain => url.hostname.endsWith(domain));
+        
+        if (!isAllowed) {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+      
       const res = await fetch(entry);
       if (!res.ok) return null;
       const arrayBuffer = await res.arrayBuffer();
+      if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+        return null;
+      }
       return Buffer.from(arrayBuffer);
     }
   } catch (e) {
@@ -42,21 +70,87 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  const userId = user.id;
+  const RATE_LIMIT_WINDOW = 60 * 60 * 1000;
+  const MAX_ATTEMPTS = 5;
+  const now = new Date();
+  
+  await db.delete(rateLimits).where(
+    and(
+      eq(rateLimits.key, userId), 
+      eq(rateLimits.action, 'create_game'), 
+      lt(rateLimits.expiresAt, now)
+    )
+  );
+
+  const limitRecord = await db.select().from(rateLimits).where(
+    and(eq(rateLimits.key, userId), eq(rateLimits.action, 'create_game'))
+  ).get();
+
+  if (limitRecord) {
+    if (limitRecord.count >= MAX_ATTEMPTS) {
+       return NextResponse.json({ error: 'Too many submissions. Try again later.' }, { status: 429 });
+    }
+    await db.update(rateLimits)
+      .set({ count: limitRecord.count + 1 })
+      .where(eq(rateLimits.id, limitRecord.id));
+  } else {
+    await db.insert(rateLimits).values({
+      key: userId,
+      action: 'create_game',
+      count: 1,
+      expiresAt: new Date(now.getTime() + RATE_LIMIT_WINDOW),
+    });
+  }
+
   try {
     const formData = await req.formData();
     
-    const title = formData.get("title") as string;
-    const description = formData.get("description") as string;
+    const title = sanitizeString(formData.get("title"));
+    const description = sanitizeString(formData.get("description"));
+    const steamAppId = formData.get("steamAppId") ? sanitizeString(formData.get("steamAppId")) : null;
+    const releaseDate = formData.get("releaseDate") ? sanitizeString(formData.get("releaseDate")) : null;
+    const developer = formData.get("developer") ? sanitizeString(formData.get("developer")) : null;
+    const publisher = formData.get("publisher") ? sanitizeString(formData.get("publisher")) : null;
     
     if (!title || !description) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    if (containsProfanity(title) || containsProfanity(description)) {
+    if (!isValidTitle(title)) {
+      return NextResponse.json({ error: 'Title must be between 1 and 200 characters' }, { status: 400 });
+    }
+
+    if (!isValidDescription(description)) {
+      return NextResponse.json({ error: 'Description must be less than 2000 characters' }, { status: 400 });
+    }
+
+    if (hasProfanity(title) || hasProfanity(description)) {
       return NextResponse.json({ error: 'Inappropriate content' }, { status: 400 });
     }
 
+    if (developer && (developer.length > 100 || hasProfanity(developer))) {
+      return NextResponse.json({ error: 'Invalid developer name' }, { status: 400 });
+    }
+
+    if (publisher && (publisher.length > 100 || hasProfanity(publisher))) {
+      return NextResponse.json({ error: 'Invalid publisher name' }, { status: 400 });
+    }
+
+    if (steamAppId && !isValidSteamAppId(steamAppId)) {
+      return NextResponse.json({ error: 'Invalid Steam App ID' }, { status: 400 });
+    }
+
+    if (releaseDate && releaseDate.length > 50) {
+      return NextResponse.json({ error: 'Invalid release date' }, { status: 400 });
+    }
+
     const slug = title.toLowerCase().replace(/[^\w ]+/g, '').replace(/ +/g, '-');
+    
+    if (slug.length === 0 || slug.length > 250) {
+      return NextResponse.json({ error: 'Invalid title for URL generation' }, { status: 400 });
+    }
+    
     const existing = await db.select().from(games).where(eq(games.slug, slug)).get();
     
     if (existing) {
@@ -67,10 +161,10 @@ export async function POST(req: Request) {
       slug,
       title,
       description,
-      steamAppId: (formData.get("steamAppId") as string) || null,
-      releaseDate: (formData.get("releaseDate") as string) || null,
-      developer: (formData.get("developer") as string) || null,
-      publisher: (formData.get("publisher") as string) || null,
+      steamAppId: steamAppId || null,
+      releaseDate: releaseDate || null,
+      developer: developer || null,
+      publisher: publisher || null,
       
       status: 'pending',
       submitterId: user.id,
@@ -82,7 +176,6 @@ export async function POST(req: Request) {
       timeToFirstWin: 'Unknown',
       timeTo100: 'Unknown',
       
-      // Default numeric stats to null (Unknown)
       difficulty: null,
       rngReliance: null,
       userFriendliness: null,
@@ -116,18 +209,24 @@ export async function POST(req: Request) {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const page = parseInt(searchParams.get('page') || '1');
-  const limit = parseInt(searchParams.get('limit') || '10');
   
-  const search = searchParams.get('search');
+  const pageParam = searchParams.get('page');
+  const limitParam = searchParams.get('limit');
+  const page = pageParam ? Math.max(1, Math.min(100, parseInt(pageParam) || 1)) : 1;
+  const limit = limitParam ? Math.max(1, Math.min(50, parseInt(limitParam) || 10)) : 10;
+  
+  const search = searchParams.get('search') ? sanitizeString(searchParams.get('search')).substring(0, 100) : null;
   const tagNames = searchParams.get('tags');
   const combat = searchParams.get('combat');
   const narrative = searchParams.get('narrative');
   const rating = searchParams.get('rating');
-  const complexity = searchParams.get('complexity');
+  const complexityParam = searchParams.get('complexity');
   const meta = searchParams.get('meta');
   const deck = searchParams.get('deck');
   const sort = searchParams.get('sort') || 'rating';
+
+  const validSorts = ['rating', 'newest', 'alphabetical', 'complexity'];
+  const sanitizedSort = validSorts.includes(sort) ? sort : 'rating';
 
   try {
     const conditions = [];
@@ -135,24 +234,52 @@ export async function GET(request: Request) {
     if (search) conditions.push(like(games.title, `%${search}%`));
 
     if (tagNames) {
-      const selectedTags = tagNames.split(',');
-      const subQuery = db.select({ gameId: gamesToTags.gameId })
-        .from(gamesToTags)
-        .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
-        .where(inArray(tags.name, selectedTags));
-        
-      conditions.push(inArray(games.id, subQuery));
+      const selectedTags = tagNames.split(',').slice(0, 20).map(t => sanitizeString(t)).filter(t => t.length > 0);
+      if (selectedTags.length > 0) {
+        const subQuery = db.select({ gameId: gamesToTags.gameId })
+          .from(gamesToTags)
+          .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
+          .where(inArray(tags.name, selectedTags));
+          
+        conditions.push(inArray(games.id, subQuery));
+      }
     }
 
-    if (combat) conditions.push(inArray(games.combatType, combat.split(',')));
-    if (narrative) conditions.push(inArray(games.narrativePresence, narrative.split(',')));
-    if (rating) conditions.push(gte(games.rating, parseFloat(rating)));
-    if (complexity) conditions.push(gte(games.complexity, parseFloat(complexity)));
+    if (combat) {
+      const validCombat = ['Turn-Based', 'Real-Time', 'Auto-Battler'];
+      const combatTypes = combat.split(',').filter(c => validCombat.includes(c));
+      if (combatTypes.length > 0) {
+        conditions.push(inArray(games.combatType, combatTypes));
+      }
+    }
+    
+    if (narrative) {
+      const validNarrative = ['None', 'Environmental', 'Light', 'Story-Rich'];
+      const narrativeTypes = narrative.split(',').filter(n => validNarrative.includes(n));
+      if (narrativeTypes.length > 0) {
+        conditions.push(inArray(games.narrativePresence, narrativeTypes));
+      }
+    }
+    
+    if (rating) {
+      const ratingNum = parseFloat(rating);
+      if (!isNaN(ratingNum) && ratingNum >= 0 && ratingNum <= 5) {
+        conditions.push(gte(games.rating, ratingNum));
+      }
+    }
+    
+    if (complexityParam) {
+      const complexityNum = parseFloat(complexityParam);
+      if (!isNaN(complexityNum) && complexityNum >= 0 && complexityNum <= 10) {
+        conditions.push(gte(games.complexity, complexityNum));
+      }
+    }
+    
     if (meta === 'true') conditions.push(eq(games.metaProgression, true));
     if (deck === 'true') conditions.push(eq(games.steamDeckVerified, true));
 
     let orderBy;
-    switch (sort) {
+    switch (sanitizedSort) {
       case 'newest':
         orderBy = desc(games.releaseDate);
         break;
@@ -223,7 +350,7 @@ export async function GET(request: Request) {
     }));
 
     let total = 0;
-    const hasActiveFilters = search || tagNames || combat || narrative || rating || complexity || meta || deck;
+    const hasActiveFilters = search || tagNames || combat || narrative || rating || complexityParam || meta || deck;
 
     if (hasActiveFilters) {
       const totalResult = await db.select({ value: count() })

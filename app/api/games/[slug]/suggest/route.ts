@@ -3,8 +3,90 @@ import { db } from '@/lib/db';
 import { suggestions, games, rateLimits, usersToRoles, roles } from '@/lib/schema';
 import { eq, and, lt, sql } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { containsProfanity } from '@/lib/profanity';
 import { applyChange } from '@/lib/suggestions';
+import { 
+  sanitizeString,
+  isValidUrl,
+  isValidPlatform,
+  isValidPrice,
+  isValidScore,
+  isValidTagName,
+  hasProfanity
+} from '@/lib/validation';
+
+function validateSuggestionValue(field: string, operation: string, value: unknown): { valid: boolean; error?: string } {
+  if (field === 'metaProgression' || field === 'steamDeckVerified') {
+    if (typeof value !== 'boolean') {
+      return { valid: false, error: 'Invalid value type' };
+    }
+    return { valid: true };
+  }
+
+  if (field === 'tags') {
+    if (typeof value !== 'object' || value === null) {
+      return { valid: false, error: 'Invalid tag format' };
+    }
+    const tagValue = value as Record<string, unknown>;
+    if (!isValidTagName(tagValue.name)) {
+      return { valid: false, error: 'Tag name must be between 1 and 50 characters' };
+    }
+    if (hasProfanity(tagValue.name as string)) {
+      return { valid: false, error: 'Tag contains inappropriate content' };
+    }
+    return { valid: true };
+  }
+
+  if (field === 'pricing') {
+    if (typeof value !== 'object' || value === null) {
+      return { valid: false, error: 'Invalid pricing format' };
+    }
+    const pricingValue = value as Record<string, unknown>;
+    
+    if (operation !== 'remove') {
+      if (!isValidPlatform(pricingValue.platform)) {
+        return { valid: false, error: 'Invalid platform' };
+      }
+      if (!pricingValue.store || typeof pricingValue.store !== 'string' || pricingValue.store.length === 0 || pricingValue.store.length > 50) {
+        return { valid: false, error: 'Invalid store name' };
+      }
+      if (!isValidPrice(pricingValue.price)) {
+        return { valid: false, error: 'Invalid price format' };
+      }
+      if (!isValidUrl(pricingValue.url)) {
+        return { valid: false, error: 'Invalid URL' };
+      }
+      if (hasProfanity(pricingValue.store as string)) {
+        return { valid: false, error: 'Store name contains inappropriate content' };
+      }
+    }
+    return { valid: true };
+  }
+
+  if (field === 'externalRatings') {
+    if (typeof value !== 'object' || value === null) {
+      return { valid: false, error: 'Invalid rating format' };
+    }
+    const ratingValue = value as Record<string, unknown>;
+    
+    if (operation !== 'remove') {
+      if (!ratingValue.source || typeof ratingValue.source !== 'string' || ratingValue.source.length === 0 || ratingValue.source.length > 50) {
+        return { valid: false, error: 'Invalid source name' };
+      }
+      if (!isValidScore(ratingValue.score)) {
+        return { valid: false, error: 'Invalid score format' };
+      }
+      if (!isValidUrl(ratingValue.url)) {
+        return { valid: false, error: 'Invalid URL' };
+      }
+      if (hasProfanity(ratingValue.source as string)) {
+        return { valid: false, error: 'Source name contains inappropriate content' };
+      }
+    }
+    return { valid: true };
+  }
+
+  return { valid: false, error: 'Unknown field type' };
+}
 
 export async function POST(
   request: Request,
@@ -15,22 +97,30 @@ export async function POST(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    const { targetField, operation, originalValue, suggestedValue } = await request.json();
+    const body = await request.json();
+    
+    const targetField = sanitizeString(body.targetField);
+    const operation = sanitizeString(body.operation);
+    const originalValue = body.originalValue;
+    const suggestedValue = body.suggestedValue;
 
     if (!targetField || !operation || suggestedValue === undefined) {
       return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
     }
 
-    const checkValue = (val: unknown): boolean => {
-      if (typeof val === 'string') return containsProfanity(val);
-      if (typeof val === 'object' && val !== null) {
-        return Object.values(val as Record<string, unknown>).some(v => checkValue(v));
-      }
-      return false;
-    };
+    const validFields = ['metaProgression', 'steamDeckVerified', 'tags', 'pricing', 'externalRatings'];
+    if (!validFields.includes(targetField)) {
+      return NextResponse.json({ error: 'Invalid target field' }, { status: 400 });
+    }
 
-    if (checkValue(suggestedValue)) {
-      return NextResponse.json({ error: 'Inappropriate content detected' }, { status: 400 });
+    const validOperations = ['toggle', 'add', 'edit', 'remove'];
+    if (!validOperations.includes(operation)) {
+      return NextResponse.json({ error: 'Invalid operation' }, { status: 400 });
+    }
+
+    const validation = validateSuggestionValue(targetField, operation, suggestedValue);
+    if (!validation.valid) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const game = await db.select({ id: games.id }).from(games).where(eq(games.slug, params.slug)).get();

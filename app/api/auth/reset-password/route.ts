@@ -3,20 +3,27 @@ import { db } from '@/lib/db';
 import { users, passwordResetTokens } from '@/lib/schema';
 import { eq, and, gt } from 'drizzle-orm';
 import { hashPassword } from '@/lib/auth';
+import { sanitizeString, isValidPassword } from '@/lib/validation';
 
 export async function POST(req: Request) {
   try {
-    const { token, password } = await req.json();
+    const body = await req.json();
+    
+    const token = sanitizeString(body.token);
+    const password = body.password;
 
     if (!token || !password) {
       return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
     }
 
-    if (password.length <= 4) {
-      return NextResponse.json({ error: 'Password too short' }, { status: 400 });
+    if (typeof password !== 'string') {
+      return NextResponse.json({ error: 'Invalid password format' }, { status: 400 });
     }
 
-    // Find valid token
+    if (!isValidPassword(password)) {
+      return NextResponse.json({ error: 'Password must be greater than 4 characters and not a common password' }, { status: 400 });
+    }
+
     const resetToken = await db.select()
       .from(passwordResetTokens)
       .where(and(
@@ -29,14 +36,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid or expired token' }, { status: 400 });
     }
 
-    // Update user password
     const hashedPassword = await hashPassword(password);
     
     await db.update(users)
       .set({ password: hashedPassword })
       .where(eq(users.id, resetToken.userId));
 
-    // Delete used token
     await db.delete(passwordResetTokens)
       .where(eq(passwordResetTokens.id, resetToken.id));
 

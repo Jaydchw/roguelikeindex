@@ -42,7 +42,6 @@ export const games = sqliteTable('games', {
   timeToFirstWin: text('time_to_first_win').notNull(),
   timeTo100: text('time_to_100').notNull(),
   
-  // Nullable stats (Unknown)
   difficulty: integer('difficulty'),
   rngReliance: integer('rng_reliance'),
   userFriendliness: integer('user_friendliness'),
@@ -52,7 +51,7 @@ export const games = sqliteTable('games', {
   
   metaProgression: integer('meta_progression', { mode: 'boolean' }).notNull(),
   steamDeckVerified: integer('steam_deck_verified', { mode: 'boolean' }).notNull(),
-  rating: real('rating').notNull(), // Kept as notNull without default to match DB
+  rating: real('rating').notNull(),
   releaseDate: text('release_date'),
   developer: text('developer'),
   publisher: text('publisher'),
@@ -71,6 +70,13 @@ export const games = sqliteTable('games', {
   deckVerifiedIdx: index('deck_verified_idx').on(t.steamDeckVerified),
   steamAppIdIdx: index('steam_app_id_idx').on(t.steamAppId),
   statusIdx: index('status_idx').on(t.status),
+}));
+
+export const gameApprovals = sqliteTable('game_approvals', {
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.gameId, t.userId] }),
 }));
 
 export const gameBlobs = sqliteTable('game_blobs', {
@@ -258,6 +264,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   savedLists: many(savedLists),
   suggestions: many(suggestions),
   suggestionVotes: many(suggestionVotes),
+  gameApprovals: many(gameApprovals),
 }));
 
 export const rolesRelations = relations(roles, ({ many }) => ({
@@ -285,6 +292,12 @@ export const gamesRelations = relations(games, ({ many }) => ({
   ownedBy: many(ownedGames),
   listedIn: many(listItems),
   suggestions: many(suggestions),
+  approvals: many(gameApprovals),
+}));
+
+export const gameApprovalsRelations = relations(gameApprovals, ({ one }) => ({
+  game: one(games, { fields: [gameApprovals.gameId], references: [games.id] }),
+  user: one(users, { fields: [gameApprovals.userId], references: [users.id] }),
 }));
 
 export const gameBlobsRelations = relations(gameBlobs, ({ one }) => ({

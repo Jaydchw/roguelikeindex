@@ -13,6 +13,11 @@ export async function POST(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const listId = params.id;
+  
+  if (!listId || typeof listId !== 'string') {
+    return NextResponse.json({ error: 'Invalid list ID' }, { status: 400 });
+  }
+  
   const list = await db.select({ id: lists.id }).from(lists).where(eq(lists.id, listId)).get();
   
   if (!list) return NextResponse.json({ error: 'List not found' }, { status: 404 });

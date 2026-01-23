@@ -3,28 +3,42 @@ import { db } from '@/lib/db';
 import { users, roles, usersToRoles } from '@/lib/schema';
 import { hashPassword, signToken } from '@/lib/auth';
 import { eq, or, count } from 'drizzle-orm';
-import { containsProfanity } from '@/lib/profanity';
+import { 
+  sanitizeString, 
+  isValidEmail, 
+  isValidUsername, 
+  isValidPassword,
+  hasProfanity 
+} from '@/lib/validation';
 
 export async function POST(req: Request) {
   try {
-    const { email, password, username: rawUsername } = await req.json();
+    const body = await req.json();
+    
+    const email = sanitizeString(body.email);
+    const password = body.password;
+    const rawUsername = sanitizeString(body.username);
 
     if (!email || !password || !rawUsername) {
       return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
     }
 
+    if (!isValidEmail(email)) {
+      return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
+    }
+
     const username = rawUsername.toLowerCase();
 
-    if (username.length < 3 || username.length > 16) {
-      return NextResponse.json({ error: 'Username must be between 3 and 16 characters' }, { status: 400 });
+    if (!isValidUsername(username)) {
+      return NextResponse.json({ error: 'Username must be between 3 and 16 characters and contain only letters, numbers, and underscores' }, { status: 400 });
     }
     
-    if (containsProfanity(username)) {
+    if (hasProfanity(username)) {
       return NextResponse.json({ error: 'Username contains inappropriate words' }, { status: 400 });
     }
 
-    if (password.length <= 4) {
-      return NextResponse.json({ error: 'Password must be greater than 4 characters' }, { status: 400 });
+    if (!isValidPassword(password)) {
+      return NextResponse.json({ error: 'Password must be greater than 4 characters and not a common password' }, { status: 400 });
     }
 
     const existing = await db.select()

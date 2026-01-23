@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games } from '@/lib/schema';
-import { eq, sql } from 'drizzle-orm';
+import { games, gameApprovals } from '@/lib/schema';
+import { eq, sql, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
 
 const APPROVAL_THRESHOLD = 5;
@@ -22,10 +22,23 @@ export async function POST(
     return NextResponse.json({ error: 'Game not pending review' }, { status: 400 });
   }
 
-  // Prevent submitter from approving their own game
   if (game.submitterId === user.id) {
     return NextResponse.json({ error: 'You cannot approve your own submission' }, { status: 403 });
   }
+
+  const existingApproval = await db.select()
+    .from(gameApprovals)
+    .where(and(eq(gameApprovals.gameId, game.id), eq(gameApprovals.userId, user.id)))
+    .get();
+
+  if (existingApproval) {
+    return NextResponse.json({ error: 'You have already approved this game' }, { status: 400 });
+  }
+
+  await db.insert(gameApprovals).values({
+    gameId: game.id,
+    userId: user.id
+  });
 
   const updatedGame = await db.update(games)
     .set({ 
