@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games, suggestions, users, suggestionVotes } from '@/lib/schema';
+import { suggestions, users, suggestionVotes } from '@/lib/schema';
 import { eq, and, inArray } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
+import { getGameIdBySlug } from '@/lib/game-queries';
 
 export async function GET(
   request: Request,
@@ -11,12 +12,8 @@ export async function GET(
   const params = await props.params;
   const user = await getCurrentUser();
 
-  const game = await db.select({ id: games.id })
-    .from(games)
-    .where(eq(games.slug, params.slug))
-    .get();
-    
-  if (!game) return NextResponse.json({ error: 'Game not found' }, { status: 404 });
+  const gameId = await getGameIdBySlug(params.slug);
+  if (!gameId) return NextResponse.json({ error: 'Game not found' }, { status: 404 });
 
   const pendingSuggestions = await db.select({
     id: suggestions.id,
@@ -30,7 +27,7 @@ export async function GET(
   })
   .from(suggestions)
   .where(and(
-    eq(suggestions.gameId, game.id),
+    eq(suggestions.gameId, gameId),
     eq(suggestions.status, 'pending')
   ));
 

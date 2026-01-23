@@ -4,6 +4,7 @@ import { games, gameBlobs, rateLimits, gamesToTags, tags } from '@/lib/schema';
 import { and, eq, gte, inArray, like, desc, asc, count, lt } from 'drizzle-orm';
 import { unstable_cache } from 'next/cache';
 import { getCurrentUser } from '@/lib/get-user';
+import { getCachedHomepageGames } from '@/lib/game-queries';
 import { 
   sanitizeString,
   isValidTitle,
@@ -224,6 +225,27 @@ export async function GET(request: Request) {
   const meta = searchParams.get('meta');
   const deck = searchParams.get('deck');
   const sort = searchParams.get('sort') || 'rating';
+
+  // Check if we are on the default homepage view (Page 1, Rating Sort, No Filters)
+  const isDefaultView = page === 1 && 
+                        sort === 'rating' && 
+                        !search && 
+                        !tagNames && 
+                        !combat && 
+                        !narrative && 
+                        !rating && 
+                        !complexityParam && 
+                        !meta && 
+                        !deck;
+
+  if (isDefaultView) {
+    try {
+      const cachedData = await getCachedHomepageGames();
+      return NextResponse.json(cachedData);
+    } catch (e) {
+      console.error("Cache fetch failed, falling back to dynamic", e);
+    }
+  }
 
   const validSorts = ['rating', 'newest', 'alphabetical', 'complexity'];
   const sanitizedSort = validSorts.includes(sort) ? sort : 'rating';

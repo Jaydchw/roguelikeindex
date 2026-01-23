@@ -9,11 +9,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const pageParam = searchParams.get('page');
-    const limitParam = searchParams.get('limit');
-    
-    const page = pageParam ? parseInt(pageParam) : 1;
-    const limit = limitParam ? parseInt(limitParam) : 10;
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
+    const limit = Math.max(1, Math.min(50, parseInt(searchParams.get('limit') || '10')));
     const offset = (page - 1) * limit;
 
     const user = await getCurrentUser();
@@ -31,19 +28,6 @@ export async function GET(request: Request) {
           columns: {
             id: true,
             username: true
-          }
-        },
-        items: {
-          limit: 10,
-          orderBy: (listItems, { asc }) => [asc(listItems.order)],
-          with: {
-            game: {
-              columns: {
-                id: true,
-                slug: true,
-                title: true,
-              }
-            }
           }
         }
       }
@@ -65,36 +49,51 @@ export async function GET(request: Request) {
     
     const countMap = Object.fromEntries(counts.map(c => [c.listId, c.count]));
 
-    let savedMap: Record<string, boolean> = {};
-    let ratingMap: Record<string, number> = {};
+    const previewItems = await db.query.listItems.findMany({
+        where: and(
+            inArray(listItems.listId, listIds),
+        ),
+        with: {
+            game: {
+                columns: {
+                    id: true,
+                    slug: true,
+                    title: true
+                }
+            }
+        },
+        orderBy: (listItems, { asc }) => [asc(listItems.order)]
+    });
+
+    const previewMap: Record<string, typeof previewItems> = {};
+    previewItems.forEach(item => {
+        if (!previewMap[item.listId]) previewMap[item.listId] = [];
+        if (previewMap[item.listId].length < 4) {
+            previewMap[item.listId].push(item);
+        }
+    });
+
+    const savedMap: Record<string, boolean> = {};
+    const ratingMap: Record<string, number> = {};
 
     if (user) {
-      try {
-        const saved = await db.select({ listId: savedLists.listId })
-          .from(savedLists)
-          .where(and(
-            eq(savedLists.userId, user.id),
-            inArray(savedLists.listId, listIds)
-          ));
-        savedMap = Object.fromEntries(saved.map(s => [s.listId, true]));
+      const [saved, ratings] = await Promise.all([
+          db.select({ listId: savedLists.listId })
+            .from(savedLists)
+            .where(and(eq(savedLists.userId, user.id), inArray(savedLists.listId, listIds))),
+          
+          db.select({ listId: listRatings.listId, rating: listRatings.rating })
+            .from(listRatings)
+            .where(and(eq(listRatings.userId, user.id), inArray(listRatings.listId, listIds)))
+      ]);
 
-        const ratings = await db.select({ 
-            listId: listRatings.listId, 
-            rating: listRatings.rating 
-          })
-          .from(listRatings)
-          .where(and(
-            eq(listRatings.userId, user.id),
-            inArray(listRatings.listId, listIds)
-          ));
-        ratingMap = Object.fromEntries(ratings.map(r => [r.listId, r.rating]));
-      } catch (err) {
-        console.error("Error fetching user relation data:", err);
-      }
+      saved.forEach(s => savedMap[s.listId] = true);
+      ratings.forEach(r => ratingMap[r.listId] = r.rating);
     }
 
     const formattedLists = userLists.map((list) => {
         const isOwner = user ? list.creator.id === user.id : false;
+        const items = previewMap[list.id] || [];
 
         return {
             id: list.id,
@@ -107,7 +106,7 @@ export async function GET(request: Request) {
             isSaved: !!savedMap[list.id],
             userRating: ratingMap[list.id] || 0,
             isOwner,
-            games: list.items.map(item => ({
+            games: items.map(item => ({
                 id: item.game.id,
                 slug: item.game.slug,
                 title: item.game.title,
@@ -118,7 +117,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(formattedLists);
   } catch (error) {
-    console.error("Critical Error fetching user lists:", error);
+    console.error("Error fetching user lists:", error);
     return NextResponse.json({ error: 'Failed to fetch user lists' }, { status: 500 });
   }
 }

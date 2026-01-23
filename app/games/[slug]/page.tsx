@@ -70,7 +70,6 @@ export default function GameDetailsPage(props: {
   const isSubmitter =
     user?.id && game?.submitterId && user.id === game.submitterId;
 
-  // Fetch Game Data
   useEffect(() => {
     let mounted = true;
     if (slug) {
@@ -98,7 +97,6 @@ export default function GameDetailsPage(props: {
     };
   }, [slug, router]);
 
-  // Fetch Suggestions
   useEffect(() => {
     if (!slug) return;
 
@@ -118,15 +116,12 @@ export default function GameDetailsPage(props: {
     fetchSuggestions();
   }, [slug]);
 
-  // Fetch User Status
   useEffect(() => {
     if (!user || !slug) return;
 
     let mounted = true;
 
     const fetchUserStatus = async () => {
-      // Moved setStatusLoaded(false) inside the async function
-      // to avoid synchronous state updates during the effect execution
       setStatusLoaded(false);
 
       try {
@@ -155,7 +150,6 @@ export default function GameDetailsPage(props: {
     };
   }, [slug, user]);
 
-  // Reset user-specific state locally when user logs out
   const statusLoaded_ = !user ? true : statusLoaded;
   const favorited_ = !user ? false : favorited;
   const owned_ = !user ? false : owned;
@@ -163,20 +157,40 @@ export default function GameDetailsPage(props: {
 
   const toggleOwned = () =>
     requireAuth(async () => {
-      const res = await fetch(`/api/games/${slug}/toggle-owned`, {
-        method: "POST",
-      });
-      const data = await res.json();
-      setOwned(data.owned);
+      const previous = owned;
+      setOwned(!previous);
+
+      try {
+        const res = await fetch(`/api/games/${slug}/toggle-owned`, {
+          method: "POST",
+        });
+        if (!res.ok) throw new Error("Failed to toggle owned");
+
+        const data = await res.json();
+        setOwned(data.owned);
+      } catch (e) {
+        console.error(e);
+        setOwned(previous);
+      }
     });
 
   const toggleFavorite = () =>
     requireAuth(async () => {
-      const res = await fetch(`/api/games/${slug}/toggle-favorite`, {
-        method: "POST",
-      });
-      const data = await res.json();
-      setFavorited(data.favorited);
+      const previous = favorited;
+      setFavorited(!previous);
+
+      try {
+        const res = await fetch(`/api/games/${slug}/toggle-favorite`, {
+          method: "POST",
+        });
+        if (!res.ok) throw new Error("Failed to toggle favorite");
+
+        const data = await res.json();
+        setFavorited(data.favorited);
+      } catch (e) {
+        console.error(e);
+        setFavorited(previous);
+      }
     });
 
   const handleAddToList = () => {

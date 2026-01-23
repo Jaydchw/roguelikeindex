@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games, tags, gamesToTags, externalRatings, lists, listItems, users, listRatings } from '@/lib/schema';
-import { desc, eq, and, gte, inArray, like, sql, SQL } from 'drizzle-orm';
+import { games, tags, gamesToTags, externalRatings, lists, users, listRatings, savedLists } from '@/lib/schema';
+import { desc, eq, and, gte, inArray, like, SQL } from 'drizzle-orm';
 import { unstable_cache } from 'next/cache';
+import { getCurrentUser } from '@/lib/get-user';
 
 interface PartialGame {
   id: string;
@@ -10,19 +11,10 @@ interface PartialGame {
   title: string;
 }
 
-const getAutomaticLists = unstable_cache(
+const getAutomaticListsBase = unstable_cache(
   async () => {
     const SYSTEM_USER_ID = 'system-auto-list-creator';
     
-    // Ensure system user exists
-    await db.insert(users).values({
-        id: SYSTEM_USER_ID,
-        email: 'system@roguelikeindex.com',
-        username: 'RoguelikeIndex',
-        password: 'system-password-placeholder' 
-    }).onConflictDoNothing();
-
-    // Helper: Fetch limited game data by IDs
     const fetchGamesByIds = async (ids: string[]) => {
       if (ids.length === 0) return [];
       return await db.select({
@@ -35,49 +27,41 @@ const getAutomaticLists = unstable_cache(
       .limit(10);
     };
 
-    // Helper: Fetch IDs by simple criteria
-    const getGameIds = async (condition: SQL) => {
+    const getGameIds = async (condition: SQL | undefined) => {
       const res = await db.select({ id: games.id })
         .from(games)
         .where(condition)
         .orderBy(desc(games.rating))
         .limit(10);
-      return res.map(g => g.id);
+      return res.map((g: { id: string }) => g.id);
     };
 
-    // --- Category Queries ---
-    const topRatedIds = await getGameIds(gte(games.rating, 4.0));
-    const topRated = await fetchGamesByIds(topRatedIds);
+    const [
+        topRatedIds,
+        deckVerifiedIds,
+        deckbuilderIds,
+        actionIds,
+        turnBasedIds,
+        traditionalIds
+    ] = await Promise.all([
+        getGameIds(gte(games.rating, 4.0)),
+        getGameIds(eq(games.steamDeckVerified, true)),
+        getGameIds(eq(games.subgenre, 'Deckbuilder')),
+        getGameIds(eq(games.subgenre, 'Action')),
+        getGameIds(eq(games.subgenre, 'Turn-Based')),
+        getGameIds(eq(games.subgenre, 'Traditional'))
+    ]);
 
-    const deckVerifiedIds = await getGameIds(eq(games.steamDeckVerified, true));
-    const deckVerified = await fetchGamesByIds(deckVerifiedIds);
-
-    const deckbuilderIds = await getGameIds(eq(games.subgenre, 'Deckbuilder'));
-    const deckbuilders = await fetchGamesByIds(deckbuilderIds);
-
-    const actionIds = await getGameIds(eq(games.subgenre, 'Action'));
-    const actionRoguelikes = await fetchGamesByIds(actionIds);
-
-    const turnBasedIds = await getGameIds(eq(games.subgenre, 'Turn-Based'));
-    const turnBasedRoguelikes = await fetchGamesByIds(turnBasedIds);
-
-    const traditionalIds = await getGameIds(eq(games.subgenre, 'Traditional'));
-    const traditionalRoguelikes = await fetchGamesByIds(traditionalIds);
-
-    // --- External Rating Queries ---
     const ignRatings = await db.select({ gameId: externalRatings.gameId })
       .from(externalRatings)
       .where(and(like(externalRatings.source, 'IGN%'), gte(externalRatings.score, '8')))
       .limit(10);
-    const ignGames = await fetchGamesByIds(ignRatings.map(r => r.gameId));
-
+    
     const metaRatings = await db.select({ gameId: externalRatings.gameId })
       .from(externalRatings)
       .where(and(like(externalRatings.source, 'Metacritic%'), gte(externalRatings.score, '85')))
       .limit(10);
-    const metaGames = await fetchGamesByIds(metaRatings.map(r => r.gameId));
 
-    // --- Tag Queries ---
     const getTagGames = async (tagName: string) => {
         const tag = await db.select({ id: tags.id }).from(tags).where(eq(tags.name, tagName)).get();
         if (!tag) return [];
@@ -87,27 +71,50 @@ const getAutomaticLists = unstable_cache(
             .where(eq(gamesToTags.tagId, tag.id))
             .limit(10);
             
-        return await fetchGamesByIds(links.map(l => l.gameId));
+        return links.map(l => l.gameId);
     };
 
-    const strategyGames = await getTagGames('Strategy');
-    const storyGames = await getTagGames('Story Rich');
-    const pixelArtGames = await getTagGames('Pixel Art');
-    const multiplayerGames = await getTagGames('Multiplayer');
+    const [
+        strategyIds,
+        storyIds,
+        pixelArtIds,
+        multiplayerIds
+    ] = await Promise.all([
+        getTagGames('Strategy'),
+        getTagGames('Story Rich'),
+        getTagGames('Pixel Art'),
+        getTagGames('Multiplayer')
+    ]);
+
+    const allIds = [
+        ...topRatedIds, ...deckVerifiedIds, ...deckbuilderIds, ...actionIds, ...turnBasedIds, ...traditionalIds,
+        ...ignRatings.map(r => r.gameId), ...metaRatings.map(r => r.gameId),
+        ...strategyIds, ...storyIds, ...pixelArtIds, ...multiplayerIds
+    ];
+    
+    const uniqueIds = Array.from(new Set(allIds));
+    const gameMap = new Map<string, PartialGame>();
+    
+    if (uniqueIds.length > 0) {
+        const details = await fetchGamesByIds(uniqueIds);
+        details.forEach(g => gameMap.set(g.id, g));
+    }
+
+    const resolveGames = (ids: string[]) => ids.map(id => gameMap.get(id)).filter((g): g is PartialGame => !!g);
 
     const definitions = [
-      { id: 'auto-top', title: 'Hall of Fame', desc: 'The absolute best roguelikes as rated by the community.', games: topRated },
-      { id: 'auto-deck', title: 'Perfect on Deck', desc: 'Verified gems for your portable sessions.', games: deckVerified },
-      { id: 'auto-action', title: 'Action Packed', desc: 'Fast-paced combat and reflex-heavy challenges.', games: actionRoguelikes },
-      { id: 'auto-deckbuilder', title: 'Master Deckbuilders', desc: 'Draft your way to victory with these card-based hits.', games: deckbuilders },
-      { id: 'auto-turnbased', title: 'Tactical Thinkers', desc: 'Take your time and plan every move carefully.', games: turnBasedRoguelikes },
-      { id: 'auto-traditional', title: 'Classic Roguelikes', desc: 'The purest form of the genre.', games: traditionalRoguelikes },
-      { id: 'auto-ign', title: 'IGN Editor\'s Choice', desc: 'Critically acclaimed titles scoring 8+ on IGN.', games: ignGames },
-      { id: 'auto-metacritic', title: 'Metacritic Must-Plays', desc: 'Games with a Metascore of 85 or higher.', games: metaGames },
-      { id: 'auto-strat', title: 'Strategic Minds', desc: 'For those who prefer planning over reflexes.', games: strategyGames },
-      { id: 'auto-story', title: 'Rich Narratives', desc: 'Roguelikes with compelling stories and lore.', games: storyGames },
-      { id: 'auto-pixel', title: 'Pixel Perfect', desc: 'Beautiful retro-styled roguelikes.', games: pixelArtGames },
-      { id: 'auto-multiplayer', title: 'Play Together', desc: 'Roguelikes you can enjoy with friends.', games: multiplayerGames },
+      { id: 'auto-top', title: 'Hall of Fame', desc: 'The absolute best roguelikes as rated by the community.', games: resolveGames(topRatedIds) },
+      { id: 'auto-deck', title: 'Perfect on Deck', desc: 'Verified gems for your portable sessions.', games: resolveGames(deckVerifiedIds) },
+      { id: 'auto-action', title: 'Action Packed', desc: 'Fast-paced combat and reflex-heavy challenges.', games: resolveGames(actionIds) },
+      { id: 'auto-deckbuilder', title: 'Master Deckbuilders', desc: 'Draft your way to victory with these card-based hits.', games: resolveGames(deckbuilderIds) },
+      { id: 'auto-turnbased', title: 'Tactical Thinkers', desc: 'Take your time and plan every move carefully.', games: resolveGames(turnBasedIds) },
+      { id: 'auto-traditional', title: 'Classic Roguelikes', desc: 'The purest form of the genre.', games: resolveGames(traditionalIds) },
+      { id: 'auto-ign', title: 'IGN Editor\'s Choice', desc: 'Critically acclaimed titles scoring 8+ on IGN.', games: resolveGames(ignRatings.map(r => r.gameId)) },
+      { id: 'auto-metacritic', title: 'Metacritic Must-Plays', desc: 'Games with a Metascore of 85 or higher.', games: resolveGames(metaRatings.map(r => r.gameId)) },
+      { id: 'auto-strat', title: 'Strategic Minds', desc: 'For those who prefer planning over reflexes.', games: resolveGames(strategyIds) },
+      { id: 'auto-story', title: 'Rich Narratives', desc: 'Roguelikes with compelling stories and lore.', games: resolveGames(storyIds) },
+      { id: 'auto-pixel', title: 'Pixel Perfect', desc: 'Beautiful retro-styled roguelikes.', games: resolveGames(pixelArtIds) },
+      { id: 'auto-multiplayer', title: 'Play Together', desc: 'Roguelikes you can enjoy with friends.', games: resolveGames(multiplayerIds) },
     ].filter(d => d.games.length > 0);
 
     const formatGames = (gamesList: PartialGame[]) => gamesList.map(g => ({
@@ -117,67 +124,82 @@ const getAutomaticLists = unstable_cache(
         image: `/api/games/${g.slug}/image/header`
     }));
 
-    // --- DB Synchronization (Run inside cache callback to only execute once per revalidate period) ---
-    const finalLists = await Promise.all(definitions.map(async (def) => {
-        // Upsert List
-        await db.insert(lists).values({
-            id: def.id,
-            userId: SYSTEM_USER_ID,
-            title: def.title,
-            description: def.desc,
-            isPublic: true,
-        }).onConflictDoUpdate({
-            target: lists.id,
-            set: { title: def.title, description: def.desc, updatedAt: new Date().toISOString() }
-        });
+    const existingLists = await db.select({ id: lists.id }).from(lists).where(inArray(lists.id, definitions.map(d => d.id)));
+    const existingIds = new Set(existingLists.map(l => l.id));
+    const missingLists = definitions.filter(d => !existingIds.has(d.id));
+    
+    if (missingLists.length > 0) {
+        await db.insert(users).values({
+            id: SYSTEM_USER_ID,
+            email: 'system@roguelikeindex.com',
+            username: 'RoguelikeIndex',
+            password: 'system-password-placeholder' 
+        }).onConflictDoNothing();
 
-        // Replace List Items
-        await db.delete(listItems).where(eq(listItems.listId, def.id));
-        if (def.games.length > 0) {
-            await db.insert(listItems).values(
-                def.games.map((g, i) => ({
-                    listId: def.id,
-                    gameId: g.id,
-                    order: i
-                }))
-            );
-        }
+        await db.insert(lists).values(
+            missingLists.map(d => ({
+                id: d.id,
+                userId: SYSTEM_USER_ID,
+                title: d.title,
+                description: d.desc,
+                isPublic: true,
+            }))
+        ).onConflictDoNothing();
+    }
 
-        // Update Ratings
-        const ratingResult = await db.select({ value: sql<number>`avg(rating)` })
-            .from(listRatings)
-            .where(eq(listRatings.listId, def.id))
-            .get();
-        const avgRating = ratingResult?.value || 0;
-
-        await db.update(lists).set({ averageRating: avgRating }).where(eq(lists.id, def.id));
-
-        return {
-            id: def.id,
-            title: def.title,
-            description: def.desc,
-            type: 'automatic' as const,
-            creator: 'RoguelikeIndex',
-            averageRating: avgRating,
-            gameCount: def.games.length,
-            isSaved: false,
-            userRating: 0,
-            games: formatGames(def.games)
-        };
+    return definitions.map(def => ({
+        id: def.id,
+        title: def.title,
+        description: def.desc,
+        type: 'automatic' as const,
+        creator: 'RoguelikeIndex',
+        gameCount: def.games.length,
+        games: formatGames(def.games)
     }));
-
-    return finalLists;
   },
-  ['automatic-lists-v1'],
-  { revalidate: 86400 } // Re-run logic (and DB updates) once every 24 hours
+  ['automatic-lists-v4'], 
+  { revalidate: 3600, tags: ['games'] }
 );
 
 export async function GET() {
+  const user = await getCurrentUser();
   try {
-    const lists = await getAutomaticLists();
-    return NextResponse.json(lists);
+    const baseLists = await getAutomaticListsBase();
+
+    const listIds = baseLists.map(l => l.id);
+    const savedMap: Record<string, boolean> = {};
+    const ratingMap: Record<string, number> = {};
+    const avgRatingMap: Record<string, number> = {};
+
+    if (listIds.length > 0) {
+        const avgRatings = await db.select({ listId: lists.id, avg: lists.averageRating })
+            .from(lists)
+            .where(inArray(lists.id, listIds));
+        avgRatings.forEach(r => avgRatingMap[r.listId] = r.avg || 0);
+
+        if (user) {
+             const saved = await db.select({ listId: savedLists.listId })
+                .from(savedLists)
+                .where(and(eq(savedLists.userId, user.id), inArray(savedLists.listId, listIds)));
+             saved.forEach(s => savedMap[s.listId] = true);
+
+             const ratings = await db.select({ listId: listRatings.listId, rating: listRatings.rating })
+                .from(listRatings)
+                .where(and(eq(listRatings.userId, user.id), inArray(listRatings.listId, listIds)));
+             ratings.forEach(r => ratingMap[r.listId] = r.rating);
+        }
+    }
+
+    const result = baseLists.map(list => ({
+        ...list,
+        averageRating: avgRatingMap[list.id] || 0,
+        isSaved: !!savedMap[list.id],
+        userRating: ratingMap[list.id] || 0,
+    }));
+
+    return NextResponse.json(result);
   } catch (e) {
     console.error(e);
-    return NextResponse.json({ error: 'Failed to sync automatic lists' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch automatic lists' }, { status: 500 });
   }
 }

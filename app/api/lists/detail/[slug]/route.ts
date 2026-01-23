@@ -9,6 +9,7 @@ const gameCardColumns = {
   id: true,
   slug: true,
   title: true,
+  description: true,
   subgenre: true,
   combatType: true,
   narrativePresence: true,
