@@ -45,6 +45,11 @@ export default function GamesPage() {
   const [selectedNarrative, setSelectedNarrative] = useState<string[]>([]);
   const [minRating, setMinRating] = useState([0]);
   const [complexity, setComplexity] = useState([0]);
+  const [difficulty, setDifficulty] = useState([0]);
+  const [replayability, setReplayability] = useState([0]);
+  const [synergy, setSynergy] = useState([0]);
+  const [rng, setRng] = useState([0]);
+  const [friendliness, setFriendliness] = useState([0]);
   const [metaProgression, setMetaProgression] = useState(false);
   const [deckVerified, setDeckVerified] = useState(false);
   const [sortBy, setSortBy] = useState("rating");
@@ -90,6 +95,14 @@ export default function GamesPage() {
         if (minRating[0] > 0) params.append("rating", minRating[0].toString());
         if (complexity[0] > 0)
           params.append("complexity", complexity[0].toString());
+        if (difficulty[0] > 0)
+          params.append("difficulty", difficulty[0].toString());
+        if (replayability[0] > 0)
+          params.append("replayability", replayability[0].toString());
+        if (synergy[0] > 0) params.append("synergy", synergy[0].toString());
+        if (rng[0] > 0) params.append("rng", rng[0].toString());
+        if (friendliness[0] > 0)
+          params.append("friendliness", friendliness[0].toString());
         if (metaProgression) params.append("meta", "true");
         if (deckVerified) params.append("deck", "true");
 
@@ -128,6 +141,11 @@ export default function GamesPage() {
       selectedNarrative,
       minRating,
       complexity,
+      difficulty,
+      replayability,
+      synergy,
+      rng,
+      friendliness,
       metaProgression,
       deckVerified,
     ],
@@ -168,6 +186,11 @@ export default function GamesPage() {
     setSelectedNarrative([]);
     setMinRating([0]);
     setComplexity([0]);
+    setDifficulty([0]);
+    setReplayability([0]);
+    setSynergy([0]);
+    setRng([0]);
+    setFriendliness([0]);
     setMetaProgression(false);
     setDeckVerified(false);
     setSearchQuery("");
@@ -179,6 +202,11 @@ export default function GamesPage() {
     selectedNarrative.length > 0 ||
     minRating[0] > 0 ||
     complexity[0] > 0 ||
+    difficulty[0] > 0 ||
+    replayability[0] > 0 ||
+    synergy[0] > 0 ||
+    rng[0] > 0 ||
+    friendliness[0] > 0 ||
     metaProgression ||
     deckVerified ||
     searchQuery.length > 0;
@@ -247,6 +275,11 @@ export default function GamesPage() {
                 selectedNarrative={selectedNarrative}
                 minRating={minRating}
                 complexity={complexity}
+                difficulty={difficulty}
+                replayability={replayability}
+                synergy={synergy}
+                rng={rng}
+                friendliness={friendliness}
                 metaProgression={metaProgression}
                 deckVerified={deckVerified}
                 hasActiveFilters={hasActiveFilters}
@@ -255,6 +288,11 @@ export default function GamesPage() {
                 onNarrativeToggle={handleNarrativeToggle}
                 onMinRatingChange={setMinRating}
                 onComplexityChange={setComplexity}
+                onDifficultyChange={setDifficulty}
+                onReplayabilityChange={setReplayability}
+                onSynergyChange={setSynergy}
+                onRngChange={setRng}
+                onFriendlinessChange={setFriendliness}
                 onMetaProgressionChange={setMetaProgression}
                 onDeckVerifiedChange={setDeckVerified}
                 onClearFilters={clearFilters}

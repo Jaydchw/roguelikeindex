@@ -48,24 +48,26 @@ export default function ListDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Filter State
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [selectedCombat, setSelectedCombat] = useState<string[]>([]);
   const [selectedNarrative, setSelectedNarrative] = useState<string[]>([]);
   const [minRating, setMinRating] = useState([0]);
   const [complexity, setComplexity] = useState([0]);
+  const [difficulty, setDifficulty] = useState([0]);
+  const [replayability, setReplayability] = useState([0]);
+  const [synergy, setSynergy] = useState([0]);
+  const [rng, setRng] = useState([0]);
+  const [friendliness, setFriendliness] = useState([0]);
   const [metaProgression, setMetaProgression] = useState(false);
   const [deckVerified, setDeckVerified] = useState(false);
 
-  // Edit State
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [isEditingDesc, setIsEditingDesc] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
 
-  // Modal State
   const [deleteListModalOpen, setDeleteListModalOpen] = useState(false);
 
   useEffect(() => {
@@ -89,6 +91,14 @@ export default function ListDetailPage() {
       if (minRating[0] > 0) params.append("rating", minRating[0].toString());
       if (complexity[0] > 0)
         params.append("complexity", complexity[0].toString());
+      if (difficulty[0] > 0)
+        params.append("difficulty", difficulty[0].toString());
+      if (replayability[0] > 0)
+        params.append("replayability", replayability[0].toString());
+      if (synergy[0] > 0) params.append("synergy", synergy[0].toString());
+      if (rng[0] > 0) params.append("rng", rng[0].toString());
+      if (friendliness[0] > 0)
+        params.append("friendliness", friendliness[0].toString());
       if (metaProgression) params.append("meta", "true");
       if (deckVerified) params.append("deck", "true");
 
@@ -117,6 +127,11 @@ export default function ListDetailPage() {
     selectedNarrative,
     minRating,
     complexity,
+    difficulty,
+    replayability,
+    synergy,
+    rng,
+    friendliness,
     metaProgression,
     deckVerified,
   ]);
@@ -157,7 +172,7 @@ export default function ListDetailPage() {
                 userRating: rating,
                 averageRating: data.averageRating,
               }
-            : null
+            : null,
         );
         refreshUser();
       } catch (err) {
@@ -198,7 +213,7 @@ export default function ListDetailPage() {
                 title: updated.title,
                 description: updated.description,
               }
-            : null
+            : null,
         );
         setIsEditingTitle(false);
         setIsEditingDesc(false);
@@ -227,17 +242,17 @@ export default function ListDetailPage() {
 
   const handleTagToggle = (tag: string) =>
     setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
     );
 
   const handleCombatToggle = (type: string) =>
     setSelectedCombat((prev) =>
-      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type]
+      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type],
     );
 
   const handleNarrativeToggle = (type: string) =>
     setSelectedNarrative((prev) =>
-      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type]
+      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type],
     );
 
   const clearFilters = () => {
@@ -246,6 +261,11 @@ export default function ListDetailPage() {
     setSelectedNarrative([]);
     setMinRating([0]);
     setComplexity([0]);
+    setDifficulty([0]);
+    setReplayability([0]);
+    setSynergy([0]);
+    setRng([0]);
+    setFriendliness([0]);
     setMetaProgression(false);
     setDeckVerified(false);
     setSearchQuery("");
@@ -257,6 +277,11 @@ export default function ListDetailPage() {
     selectedNarrative.length > 0 ||
     minRating[0] > 0 ||
     complexity[0] > 0 ||
+    difficulty[0] > 0 ||
+    replayability[0] > 0 ||
+    synergy[0] > 0 ||
+    rng[0] > 0 ||
+    friendliness[0] > 0 ||
     metaProgression ||
     deckVerified ||
     searchQuery.length > 0;
@@ -345,7 +370,6 @@ export default function ListDetailPage() {
         <div className="w-full max-w-4xl mx-auto mb-12 space-y-6">
           <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
             <div className="flex-1 w-full">
-              {/* Title Section */}
               <div className="flex items-center gap-2 mb-2 group">
                 {isEditingTitle ? (
                   <div className="flex items-center w-full max-w-md gap-2">
@@ -395,7 +419,6 @@ export default function ListDetailPage() {
                 )}
               </div>
 
-              {/* Description Section */}
               <div className="relative group">
                 {isEditingDesc ? (
                   <div className="flex items-start w-full max-w-2xl gap-2 mt-2">
@@ -551,6 +574,11 @@ export default function ListDetailPage() {
               selectedNarrative={selectedNarrative}
               minRating={minRating}
               complexity={complexity}
+              difficulty={difficulty}
+              replayability={replayability}
+              synergy={synergy}
+              rng={rng}
+              friendliness={friendliness}
               metaProgression={metaProgression}
               deckVerified={deckVerified}
               hasActiveFilters={hasActiveFilters}
@@ -559,6 +587,11 @@ export default function ListDetailPage() {
               onNarrativeToggle={handleNarrativeToggle}
               onMinRatingChange={setMinRating}
               onComplexityChange={setComplexity}
+              onDifficultyChange={setDifficulty}
+              onReplayabilityChange={setReplayability}
+              onSynergyChange={setSynergy}
+              onRngChange={setRng}
+              onFriendlinessChange={setFriendliness}
               onMetaProgressionChange={setMetaProgression}
               onDeckVerifiedChange={setDeckVerified}
               onClearFilters={clearFilters}

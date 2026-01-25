@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { lists, listItems, users, savedLists, listRatings, games, gamesToTags, tags } from '@/lib/schema';
 import { eq, and, inArray, gte, or, sql, like } from 'drizzle-orm';
+import { type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { getCurrentUser } from '@/lib/get-user';
 import { sanitizeString } from '@/lib/validation';
 
@@ -83,6 +84,11 @@ export async function GET(
     const narrative = searchParams.get('narrative');
     const rating = searchParams.get('rating');
     const complexityParam = searchParams.get('complexity');
+    const difficultyParam = searchParams.get('difficulty');
+    const replayabilityParam = searchParams.get('replayability');
+    const synergyParam = searchParams.get('synergy');
+    const rngParam = searchParams.get('rng');
+    const friendlinessParam = searchParams.get('friendliness');
     const meta = searchParams.get('meta');
     const deck = searchParams.get('deck');
 
@@ -180,12 +186,19 @@ export async function GET(
       }
     }
     
-    if (complexityParam) {
-      const complexityNum = parseFloat(complexityParam);
-      if (!isNaN(complexityNum) && complexityNum >= 0 && complexityNum <= 10) {
-        conditions.push(gte(games.complexity, complexityNum));
+    const addStatCondition = (param: string | null, column: AnySQLiteColumn) => {
+      const num = parseFloat(param || '');
+      if (!isNaN(num) && num >= 0 && num <= 10) {
+        conditions.push(gte(column, num));
       }
-    }
+    };
+
+    addStatCondition(complexityParam, games.complexity);
+    addStatCondition(difficultyParam, games.difficulty);
+    addStatCondition(replayabilityParam, games.replayability);
+    addStatCondition(synergyParam, games.synergyDepth);
+    addStatCondition(rngParam, games.rngReliance);
+    addStatCondition(friendlinessParam, games.userFriendliness);
     
     if (meta === 'true') conditions.push(eq(games.metaProgression, true));
     if (deck === 'true') conditions.push(eq(games.steamDeckVerified, true));
