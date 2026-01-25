@@ -119,6 +119,7 @@ export function SecurityModal({
                 value={newValue}
                 onChange={(e) => setNewValue(e.target.value)}
                 required
+                autoComplete={type === "password" ? "new-password" : "off"}
               />
             </div>
           )}
@@ -131,6 +132,7 @@ export function SecurityModal({
               onChange={(e) => setCurrentPassword(e.target.value)}
               required
               placeholder="Confirm your identity"
+              autoComplete="new-password"
             />
           </div>
 
