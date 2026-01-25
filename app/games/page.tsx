@@ -27,7 +27,7 @@ import { GameFilters } from "@/components/games/game-filters";
 import { AddGameModal } from "@/components/games/add-game-modal";
 
 export default function GamesPage() {
-  const { user, requireAuth } = useAuth();
+  const { requireAuth } = useAuth();
   const [games, setGames] = useState<Game[]>([]);
   const [totalGames, setTotalGames] = useState(0);
   const [availableTags, setAvailableTags] = useState<Tag[]>([]);
@@ -70,7 +70,7 @@ export default function GamesPage() {
       });
       if (node) observer.current.observe(node);
     },
-    [loading, loadingMore, hasMore]
+    [loading, loadingMore, hasMore],
   );
 
   const fetchGames = useCallback(
@@ -110,7 +110,7 @@ export default function GamesPage() {
           const combined = isReset ? newGames : [...prev, ...newGames];
           return combined.filter(
             (game: Game, index: number, self: Game[]) =>
-              index === self.findIndex((g: Game) => g.id === game.id)
+              index === self.findIndex((g: Game) => g.id === game.id),
           );
         });
       } catch {
@@ -130,7 +130,7 @@ export default function GamesPage() {
       complexity,
       metaProgression,
       deckVerified,
-    ]
+    ],
   );
 
   useEffect(() => {
@@ -150,16 +150,16 @@ export default function GamesPage() {
 
   const handleTagToggle = (tag: string) =>
     setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
     );
 
   const handleCombatToggle = (type: string) =>
     setSelectedCombat((prev) =>
-      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type]
+      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type],
     );
   const handleNarrativeToggle = (type: string) =>
     setSelectedNarrative((prev) =>
-      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type]
+      prev.includes(type) ? prev.filter((g) => g !== type) : [...prev, type],
     );
 
   const clearFilters = () => {
@@ -322,7 +322,7 @@ export default function GamesPage() {
                   key={game.id}
                   ref={index === games.length - 1 ? lastGameElementRef : null}
                 >
-                  <GameCard game={game} />
+                  <GameCard game={game} priority={index < 4} />
                   <Separator className="opacity-50 last:hidden" />
                 </div>
               ))}

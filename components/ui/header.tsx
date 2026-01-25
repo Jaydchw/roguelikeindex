@@ -5,10 +5,19 @@ import { useTheme } from "next-themes";
 import { UserIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
+import { useRouter } from "next/navigation";
 
 export function Header() {
   const { setTheme, theme } = useTheme();
-  const { user, loading, openLoginModal } = useAuth();
+  const { user, loading, openLoginModal, requireAuth } = useAuth();
+  const router = useRouter();
+
+  const handleRecommendationsClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    requireAuth(() => {
+      router.push("/recommendations");
+    });
+  };
 
   return (
     <header className="sticky top-0 z-50 flex items-center justify-between h-16 px-6 border-b bg-background/80 backdrop-blur-md border-border/40">
@@ -32,8 +41,10 @@ export function Header() {
           >
             Lists
           </Link>
+          {/* Use Link but intercept the click event */}
           <Link
             href="/recommendations"
+            onClick={handleRecommendationsClick}
             className="transition-colors text-muted-foreground hover:text-foreground"
           >
             Recommendations
@@ -72,7 +83,7 @@ export function Header() {
               </span>
             </Button>
           </Link>
-        ) : (
+        ) : !loading ? (
           <Button
             variant="ghost"
             size="icon"
@@ -81,6 +92,8 @@ export function Header() {
           >
             <UserIcon size={20} />
           </Button>
+        ) : (
+          <div className="w-9 h-9 rounded-full bg-secondary/20 animate-pulse" />
         )}
       </div>
     </header>

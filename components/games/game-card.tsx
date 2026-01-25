@@ -19,9 +19,10 @@ import { cn } from "@/lib/utils";
 
 interface GameCardProps {
   game: Game;
+  priority?: boolean;
 }
 
-export function GameCard({ game }: GameCardProps) {
+export function GameCard({ game, priority }: GameCardProps) {
   const router = useRouter();
   const isPending = game.status === "pending";
 
@@ -29,7 +30,7 @@ export function GameCard({ game }: GameCardProps) {
     <div
       className={cn(
         "flex flex-col gap-6 cursor-pointer group sm:flex-row p-4 rounded-xl transition-colors",
-        isPending && "bg-yellow-500/5 border border-yellow-500/20"
+        isPending && "bg-yellow-500/5 border border-yellow-500/20",
       )}
       onClick={() => router.push(`/games/${game.slug}`)}
     >
@@ -40,6 +41,9 @@ export function GameCard({ game }: GameCardProps) {
             alt={game.title}
             fill
             className="object-cover transition-transform duration-500 group-hover:scale-105 opacity-90 group-hover:opacity-100"
+            unoptimized
+            priority={priority}
+            loading={priority ? "eager" : "lazy"}
           />
         ) : (
           <div className="flex items-center justify-center w-full h-full bg-secondary">

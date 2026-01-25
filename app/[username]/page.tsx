@@ -35,6 +35,7 @@ import { GameCarousel } from "@/components/games/game-carousel";
 import { ReviewCard } from "@/components/reviews/review-card";
 import { SecurityModal } from "@/components/profile/security-modal";
 import { UserProfile, Game, List, Review } from "@/lib/types";
+import { DownloadIcon } from "lucide-react";
 
 interface ProfileData {
   user: UserProfile;
@@ -137,6 +138,25 @@ export default function UserProfilePage(props: {
     setSecurityModal({ open: true, type });
   };
 
+  const handleExportData = async () => {
+    try {
+      const res = await fetch("/api/users/export");
+      if (!res.ok) throw new Error("Export failed");
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `my-roguelike-data.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   if (loading)
     return (
       <div className="flex flex-col min-h-screen font-sans bg-background">
@@ -189,8 +209,8 @@ export default function UserProfilePage(props: {
                 isAdmin
                   ? "border-amber-400 shadow-amber-500/20"
                   : isEarlyAdopter
-                  ? "border-blue-400 shadow-blue-500/20"
-                  : "border-secondary"
+                    ? "border-blue-400 shadow-blue-500/20"
+                    : "border-secondary"
               }`}
             >
               <AvatarFallback
@@ -198,8 +218,8 @@ export default function UserProfilePage(props: {
                   isAdmin
                     ? "bg-amber-500/10 text-amber-400"
                     : isEarlyAdopter
-                    ? "bg-blue-500/10 text-blue-400"
-                    : "bg-primary/10 text-primary"
+                      ? "bg-blue-500/10 text-blue-400"
+                      : "bg-primary/10 text-primary"
                 }`}
               >
                 {userInfo.username[0].toUpperCase()}
@@ -286,6 +306,14 @@ export default function UserProfilePage(props: {
 
               {isOwner && (
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-2 cursor-pointer"
+                    onClick={handleExportData}
+                  >
+                    <DownloadIcon size={16} /> Export Data
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"

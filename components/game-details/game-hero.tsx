@@ -73,6 +73,8 @@ export function GameHero({
             fill
             className="object-cover opacity-60"
             unoptimized
+            priority
+            loading="eager"
           />
         </div>
       ) : (
@@ -88,8 +90,10 @@ export function GameHero({
                   alt={game.title}
                   width={400}
                   height={160}
+                  style={{ width: "auto", height: "100%" }}
                   className="object-contain w-auto h-full drop-shadow-2xl"
                   unoptimized
+                  priority
                 />
               </div>
             ) : (

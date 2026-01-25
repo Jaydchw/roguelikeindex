@@ -14,18 +14,28 @@ export function Footer() {
         </div>
 
         <div className="flex gap-6 text-sm font-medium text-muted-foreground">
-          <Link href="/about">
-            <p className="transition-colors hover:text-primary">About</p>
+          <Link href="/about" className="transition-colors hover:text-primary">
+            About
           </Link>
-          <Link href="/apidocs">
-            <p className="transition-colors hover:text-primary">API</p>
+          <Link
+            href="/apidocs"
+            className="transition-colors hover:text-primary"
+          >
+            API
           </Link>
-          <p className="transition-colors hover:text-primary">Privacy</p>
+          <Link
+            href="/privacy"
+            className="transition-colors hover:text-primary"
+          >
+            Privacy
+          </Link>
         </div>
 
         <div className="flex gap-4">
           <a
             href="https://github.com/Jayd-H/roguelikeindex"
+            target="_blank"
+            rel="noopener noreferrer"
             className="transition-colors text-muted-foreground hover:text-foreground"
           >
             <GithubLogoIcon size={24} />
