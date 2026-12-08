@@ -1,20 +1,56 @@
 import { db } from '@/lib/db';
 import { games, reviews, tags, gamesToTags, pricePoints, externalRatings, gameImages, gameBlobs } from '@/lib/schema';
-import { eq, desc, and, count, inArray } from 'drizzle-orm';
-import { unstable_cache } from 'next/cache';
+import { eq, desc, and, count, sql } from 'drizzle-orm';
+import { unstable_cache, revalidateTag } from 'next/cache';
+import { getCatalogue, getGamesPage, invalidateCatalogue } from '@/lib/catalogue';
 
-export const getGameIdBySlug = unstable_cache(
-  async (slug: string) => {
-    const game = await db.select({ id: games.id }).from(games).where(eq(games.slug, slug)).get();
-    return game ? game.id : null;
-  },
-  ['game-id-by-slug'],
-  { revalidate: 3600, tags: ['games'] }
-);
+/**
+ * Resolves a slug to a game id from the in-memory catalogue (no database
+ * round trip). Falls back to a direct lookup for games created after the
+ * catalogue was last loaded.
+ */
+export async function getGameIdBySlug(slug: string): Promise<string | null> {
+  const catalogue = await getCatalogue();
+  const known = catalogue.bySlug.get(slug);
+  if (known) return known.id;
 
-export const getGameDetails = unstable_cache(
-  async (slug: string) => {
-    const game = await db.select({
+  const game = await db.select({ id: games.id }).from(games).where(eq(games.slug, slug)).get();
+  return game ? game.id : null;
+}
+
+const gameTag = (slug: string) => `game:${slug}`;
+
+/**
+ * Call after anything that changes a game (reviews, approvals, applied
+ * suggestions, new submissions) so cached pages and lists pick it up.
+ */
+export function invalidateGames(slug?: string) {
+  invalidateCatalogue();
+  if (slug) revalidateTag(gameTag(slug), { expire: 0 });
+  revalidateTag('games', 'max');
+  revalidateTag('tags', 'max');
+}
+
+/** Same as invalidateGames(), for callers that only hold the game's id. */
+export async function invalidateGameById(gameId: string) {
+  const game = await db.select({ slug: games.slug }).from(games).where(eq(games.id, gameId)).get();
+  invalidateGames(game?.slug);
+}
+
+async function loadGameDetails(slug: string) {
+  // Everything is keyed off the slug so the six queries go out together
+  // instead of waiting on the game row first.
+  const gameId = sql`(select ${games.id} from ${games} where ${games.slug} = ${slug})`;
+
+  const [
+    game,
+    dbTags,
+    dbPricing,
+    dbExternalRatings,
+    dbReviews,
+    dbGallery
+  ] = await Promise.all([
+    db.select({
       id: games.id,
       slug: games.slug,
       title: games.title,
@@ -43,117 +79,121 @@ export const getGameDetails = unstable_cache(
     })
     .from(games)
     .where(eq(games.slug, slug))
+    .get(),
+
+    db.select({
+      id: tags.id,
+      name: tags.name
+    })
+    .from(gamesToTags)
+    .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
+    .where(eq(gamesToTags.gameId, gameId)),
+
+    db.select().from(pricePoints).where(eq(pricePoints.gameId, gameId)),
+
+    db.select().from(externalRatings).where(eq(externalRatings.gameId, gameId)),
+
+    db.select({
+      id: reviews.id,
+      user: reviews.user,
+      userId: reviews.userId,
+      rating: reviews.rating,
+      comment: reviews.comment,
+      date: reviews.date,
+      difficulty: reviews.difficulty,
+      replayability: reviews.replayability,
+      synergyDepth: reviews.synergyDepth,
+      complexity: reviews.complexity,
+      rngReliance: reviews.rngReliance,
+      userFriendliness: reviews.userFriendliness,
+      avgRunLength: reviews.avgRunLength,
+      timeToFirstWin: reviews.timeToFirstWin,
+      timeTo100: reviews.timeTo100,
+      narrativePresence: reviews.narrativePresence,
+      combatType: reviews.combatType,
+    }).from(reviews)
+      .where(eq(reviews.gameId, gameId))
+      .orderBy(desc(reviews.date))
+      .limit(20),
+
+    db.select().from(gameImages).where(eq(gameImages.gameId, gameId)),
+  ]);
+
+  if (!game) return null;
+
+  type PricingAccumulator = {
+    [key: string]: {
+      platform: string;
+      stores: { store: string; price: string; url: string }[];
+    };
+  };
+
+  const formattedPricing = Object.values(
+    dbPricing.reduce<PricingAccumulator>((acc, curr) => {
+      if (!acc[curr.platform]) {
+        acc[curr.platform] = { platform: curr.platform, stores: [] };
+      }
+      acc[curr.platform].stores.push({
+        store: curr.store,
+        price: curr.price,
+        url: curr.url
+      });
+      return acc;
+    }, {})
+  );
+
+  return {
+    ...game,
+    tags: dbTags,
+    similarGames: [],
+    pricing: formattedPricing,
+    externalRatings: dbExternalRatings,
+    reviews: dbReviews,
+    gallery: dbGallery,
+  };
+}
+
+export type GameDetails = NonNullable<Awaited<ReturnType<typeof loadGameDetails>>>;
+
+export function getGameDetails(slug: string) {
+  return unstable_cache(
+    () => loadGameDetails(slug),
+    ['game-details-full', slug],
+    { revalidate: 3600, tags: ['games', gameTag(slug)] }
+  )();
+}
+
+/**
+ * Raw image bytes for a game. Deliberately NOT wrapped in unstable_cache:
+ * that cache stores JSON, so a Buffer comes back as a plain object and the
+ * response body turns into the text "[object Object]". The image route is
+ * cached as a whole response instead.
+ */
+export async function getGameImage(slug: string, type: string): Promise<Buffer | null> {
+  const row = await db.select({ data: gameBlobs.data })
+    .from(gameBlobs)
+    .innerJoin(games, eq(gameBlobs.gameId, games.id))
+    .where(and(eq(games.slug, slug), eq(gameBlobs.type, type)))
     .get();
-
-    if (!game) return null;
-
-    const [
-      dbTags,
-      dbPricing,
-      dbExternalRatings,
-      dbReviews,
-      dbGallery
-    ] = await Promise.all([
-      db.select({
-        id: tags.id,
-        name: tags.name
-      })
-      .from(gamesToTags)
-      .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
-      .where(eq(gamesToTags.gameId, game.id)),
-
-      db.select().from(pricePoints).where(eq(pricePoints.gameId, game.id)),
-
-      db.select().from(externalRatings).where(eq(externalRatings.gameId, game.id)),
-
-      db.select({
-        id: reviews.id,
-        user: reviews.user,
-        userId: reviews.userId,
-        rating: reviews.rating,
-        comment: reviews.comment,
-        date: reviews.date,
-        difficulty: reviews.difficulty,
-        replayability: reviews.replayability,
-        synergyDepth: reviews.synergyDepth,
-        complexity: reviews.complexity,
-        rngReliance: reviews.rngReliance,
-        userFriendliness: reviews.userFriendliness,
-        avgRunLength: reviews.avgRunLength,
-        timeToFirstWin: reviews.timeToFirstWin,
-        timeTo100: reviews.timeTo100,
-        narrativePresence: reviews.narrativePresence,
-        combatType: reviews.combatType,
-      }).from(reviews)
-        .where(eq(reviews.gameId, game.id))
-        .orderBy(desc(reviews.date))
-        .limit(20),
-
-      db.select().from(gameImages).where(eq(gameImages.gameId, game.id)),
-    ]);
-
-    type PricingAccumulator = {
-      [key: string]: {
-        platform: string;
-        stores: { store: string; price: string; url: string }[];
-      };
-    };
-
-    const formattedPricing = Object.values(
-      dbPricing.reduce<PricingAccumulator>((acc, curr) => {
-        if (!acc[curr.platform]) {
-          acc[curr.platform] = { platform: curr.platform, stores: [] };
-        }
-        acc[curr.platform].stores.push({ 
-          store: curr.store, 
-          price: curr.price, 
-          url: curr.url 
-        });
-        return acc;
-      }, {})
-    );
-
-    return {
-      ...game,
-      tags: dbTags,
-      similarGames: [],
-      pricing: formattedPricing,
-      externalRatings: dbExternalRatings,
-      reviews: dbReviews,
-      gallery: dbGallery,
-    };
-  },
-  ['game-details-full'],
-  { revalidate: 3600, tags: ['games'] }
-);
-
-export const getGameImageBlob = unstable_cache(
-  async (gameId: string, type: string) => {
-    const blobEntry = await db.select({ data: gameBlobs.data })
-      .from(gameBlobs)
-      .where(and(eq(gameBlobs.gameId, gameId), eq(gameBlobs.type, type)))
-      .get();
-    return blobEntry?.data || null;
-  },
-  ['game-image-blob'],
-  { revalidate: 604800, tags: ['game-images'] }
-);
+  return row?.data ?? null;
+}
 
 export const getCachedTags = unstable_cache(
   async () => {
-    const totalGamesRes = await db.select({ value: count() }).from(games);
+    const [totalGamesRes, tagsWithCounts] = await Promise.all([
+      db.select({ value: count() }).from(games),
+      db
+        .select({
+          id: tags.id,
+          name: tags.name,
+          gameCount: count(gamesToTags.gameId),
+        })
+        .from(tags)
+        .leftJoin(gamesToTags, eq(tags.id, gamesToTags.tagId))
+        .groupBy(tags.id)
+        .orderBy(desc(count(gamesToTags.gameId))),
+    ]);
     const totalGames = totalGamesRes[0]?.value || 0;
-
-    const tagsWithCounts = await db
-      .select({
-        id: tags.id,
-        name: tags.name,
-        gameCount: count(gamesToTags.gameId),
-      })
-      .from(tags)
-      .leftJoin(gamesToTags, eq(tags.id, gamesToTags.tagId))
-      .groupBy(tags.id)
-      .orderBy(desc(count(gamesToTags.gameId)));
 
     const excludedTags = [
       "steam trading cards",
@@ -172,9 +212,9 @@ export const getCachedTags = unstable_cache(
       "subtitle options"
     ];
 
-    return tagsWithCounts.filter(t => 
-      t.gameCount > 1 && 
-      t.gameCount < totalGames && 
+    return tagsWithCounts.filter(t =>
+      t.gameCount > 1 &&
+      t.gameCount < totalGames &&
       !excludedTags.includes(t.name.toLowerCase())
     );
   },
@@ -182,67 +222,11 @@ export const getCachedTags = unstable_cache(
   { revalidate: 86400, tags: ['tags'] }
 );
 
-export const getCachedHomepageGames = unstable_cache(
-  async () => {
-    const gamesListIds = await db.select({ id: games.id })
-      .from(games)
-      .orderBy(desc(games.rating))
-      .limit(10)
-      .offset(0);
+/** First page of the default (top rated) view, straight from memory. */
+export function getCachedHomepageGames() {
+  return getGamesPage(1, 10, 'rating', {});
+}
 
-    if (gamesListIds.length === 0) return { games: [], total: 0 };
-
-    const ids = gamesListIds.map(g => g.id);
-
-    const gamesData = await db.select({
-      id: games.id,
-      slug: games.slug,
-      title: games.title,
-      description: games.description,
-      combatType: games.combatType,
-      narrativePresence: games.narrativePresence,
-      avgRunLength: games.avgRunLength,
-      difficulty: games.difficulty,
-      rating: games.rating,
-      steamAppId: games.steamAppId,
-      steamDeckVerified: games.steamDeckVerified,
-      status: games.status, 
-    })
-    .from(games)
-    .where(inArray(games.id, ids));
-
-    const tagsData = await db.select({
-      gameId: gamesToTags.gameId,
-      name: tags.name
-    })
-    .from(gamesToTags)
-    .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
-    .where(inArray(gamesToTags.gameId, ids));
-
-    const tagsMap: Record<string, { name: string }[]> = {};
-    tagsData.forEach(t => {
-      if (!tagsMap[t.gameId]) tagsMap[t.gameId] = [];
-      if (tagsMap[t.gameId].length < 3) {
-        tagsMap[t.gameId].push({ name: t.name });
-      }
-    });
-
-    const gamesMap = new Map(gamesData.map(g => [g.id, g]));
-    const sortedGames = ids.map(id => gamesMap.get(id)!);
-
-    const formattedData = sortedGames.map(game => ({
-      ...game,
-      tags: tagsMap[game.id] || []
-    }));
-
-    const totalResult = await db.select({ value: count() }).from(games);
-    const total = totalResult[0]?.value || 0;
-
-    return {
-      games: formattedData,
-      total: total
-    };
-  },
-  ['homepage-games-page-1'],
-  { revalidate: 60, tags: ['games', 'homepage'] }
-);
+export async function getTotalGames(): Promise<number> {
+  return (await getCatalogue()).games.length;
+}

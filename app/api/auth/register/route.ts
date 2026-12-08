@@ -79,7 +79,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const token = await signToken({ id: newUser.id, email: newUser.email });
+    const token = await signToken({ id: newUser.id, email: newUser.email, name: newUser.username });
 
     const response = NextResponse.json({ success: true });
     

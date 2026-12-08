@@ -9,15 +9,18 @@ interface TagCyclerProps {
 
 export function TagCycler({ tags }: TagCyclerProps) {
   const [index, setIndex] = useState(0);
+  const count = tags ? tags.length : 0;
 
+  // Depends on the count, not the array: parents pass a new array each render,
+  // which used to restart the timer every time the list re-rendered.
   useEffect(() => {
-    if (!tags || tags.length === 0) return;
+    if (count < 2) return;
     const timer = setInterval(
-      () => setIndex((prev) => (prev + 1) % tags.length),
+      () => setIndex((prev) => (prev + 1) % count),
       3000
     );
     return () => clearInterval(timer);
-  }, [tags]);
+  }, [count]);
 
   if (!tags || tags.length === 0) return null;
 
@@ -28,7 +31,7 @@ export function TagCycler({ tags }: TagCyclerProps) {
         key={index}
         className="text-right truncate duration-500 max-w-25 animate-in fade-in slide-in-from-bottom-1"
       >
-        {tags[index]}
+        {tags[index % count]}
       </span>
     </div>
   );

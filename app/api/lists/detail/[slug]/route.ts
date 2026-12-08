@@ -1,26 +1,27 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { lists, listItems, users, savedLists, listRatings, games, gamesToTags, tags } from '@/lib/schema';
-import { eq, and, inArray, gte, or, sql, like } from 'drizzle-orm';
-import { type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { getCurrentUser } from '@/lib/get-user';
+import { lists, listItems, users, savedLists, listRatings } from '@/lib/schema';
+import { eq, and, sql } from 'drizzle-orm';
+import { getSessionUser } from '@/lib/get-user';
 import { sanitizeString } from '@/lib/validation';
+import { getCatalogue, filterGames, parseBoundedNumber, type CatalogueGame } from '@/lib/catalogue';
 
-const gameCardColumns = {
-  id: true,
-  slug: true,
-  title: true,
-  description: true,
-  subgenre: true,
-  combatType: true,
-  narrativePresence: true,
-  avgRunLength: true,
-  difficulty: true,
-  rating: true,
-  steamAppId: true,
-  steamDeckVerified: true,
-  metaProgression: true,
-};
+const toListGame = (g: CatalogueGame) => ({
+  id: g.id,
+  slug: g.slug,
+  title: g.title,
+  description: g.description,
+  subgenre: g.subgenre,
+  combatType: g.combatType,
+  narrativePresence: g.narrativePresence,
+  avgRunLength: g.avgRunLength,
+  difficulty: g.difficulty,
+  rating: g.rating,
+  steamAppId: g.steamAppId,
+  steamDeckVerified: g.steamDeckVerified,
+  metaProgression: g.metaProgression,
+  tags: g.tagNames.slice(0, 3).map(name => ({ name })),
+});
 
 export async function GET(
   request: Request,
@@ -39,202 +40,120 @@ export async function GET(
     return NextResponse.json({ error: 'Invalid username' }, { status: 400 });
   }
 
-  const user = await getCurrentUser();
-
   try {
-    let creator;
+    const creatorFilter = username.toLowerCase() === 'roguelikeindex'
+      ? eq(users.id, 'system-auto-list-creator')
+      : sql`lower(${users.username}) = ${username.toLowerCase()}`;
 
-    if (username.toLowerCase() === 'roguelikeindex') {
-      creator = await db.select().from(users).where(eq(users.id, 'system-auto-list-creator')).get();
-    } else {
-      creator = await db.select()
-        .from(users)
-        .where(sql`lower(${users.username}) = ${username.toLowerCase()}`)
-        .get();
-    }
+    const user = await getSessionUser();
 
-    if (!creator) {
+    // One round trip: the creator, all of their lists and every list's items,
+    // plus (when signed in) which of those lists the viewer saved / rated.
+    const [creatorRows, savedRows, ratingRows, catalogue] = await Promise.all([
+      db.select({
+        creatorId: users.id,
+        creatorName: users.username,
+        listId: lists.id,
+        listUserId: lists.userId,
+        title: lists.title,
+        description: lists.description,
+        averageRating: lists.averageRating,
+        gameId: listItems.gameId,
+      })
+      .from(users)
+      .leftJoin(lists, eq(lists.userId, users.id))
+      .leftJoin(listItems, eq(listItems.listId, lists.id))
+      .where(creatorFilter),
+
+      user
+        ? db.select({ listId: savedLists.listId })
+            .from(savedLists)
+            .innerJoin(lists, eq(savedLists.listId, lists.id))
+            .innerJoin(users, eq(lists.userId, users.id))
+            .where(and(eq(savedLists.userId, user.id), creatorFilter))
+        : Promise.resolve([] as { listId: string }[]),
+
+      user
+        ? db.select({ listId: listRatings.listId, rating: listRatings.rating })
+            .from(listRatings)
+            .innerJoin(lists, eq(listRatings.listId, lists.id))
+            .innerJoin(users, eq(lists.userId, users.id))
+            .where(and(eq(listRatings.userId, user.id), creatorFilter))
+        : Promise.resolve([] as { listId: string; rating: number }[]),
+
+      getCatalogue(),
+    ]);
+
+    if (creatorRows.length === 0) {
       return NextResponse.json({ error: 'Creator not found' }, { status: 404 });
     }
 
-    const allLists = await db.query.lists.findMany({
-      where: eq(lists.userId, creator.id),
-      with: {
-        creator: {
-          columns: {
-            id: true,
-            username: true
-          }
-        }
-      }
-    });
-
-    const list = allLists.find(l => {
+    const creatorId = creatorRows[0].creatorId;
+    const list = creatorRows.find(l => {
+      if (l.creatorId !== creatorId || l.listId === null || l.title === null) return false;
       const titleSlug = l.title.toLowerCase().trim().replace(/[^\w ]+/g, '').replace(/ +/g, '-');
       return titleSlug === listNameSlug;
     });
 
-    if (!list) {
+    if (!list || list.listId === null) {
       return NextResponse.json({ error: 'List not found' }, { status: 404 });
     }
+    const listId = list.listId;
+
+    const gameIds = creatorRows.filter(r => r.listId === listId && r.gameId !== null);
+    const savedRow = savedRows.find(r => r.listId === listId);
+    const ratingRow = ratingRows.find(r => r.listId === listId);
+
+    const listInfo = {
+      id: listId,
+      title: list.title,
+      description: list.description,
+      creator: list.creatorName,
+      averageRating: list.averageRating || 0,
+      isSaved: !!savedRow,
+      userRating: ratingRow?.rating || 0,
+      isOwner: user?.id === list.listUserId
+    };
 
     const search = searchParams.get('search') ? sanitizeString(searchParams.get('search')).substring(0, 100) : null;
     const tagNames = searchParams.get('tags');
     const combat = searchParams.get('combat');
     const narrative = searchParams.get('narrative');
     const rating = searchParams.get('rating');
-    const complexityParam = searchParams.get('complexity');
-    const difficultyParam = searchParams.get('difficulty');
-    const replayabilityParam = searchParams.get('replayability');
-    const synergyParam = searchParams.get('synergy');
-    const rngParam = searchParams.get('rng');
-    const friendlinessParam = searchParams.get('friendliness');
-    const meta = searchParams.get('meta');
-    const deck = searchParams.get('deck');
 
-    const gameIds = await db.select({ gameId: listItems.gameId })
-      .from(listItems)
-      .where(eq(listItems.listId, list.id))
-      .all();
+    const validCombat = ['Turn-Based', 'Real-Time', 'Auto-Battler'];
+    const validNarrative = ['None', 'Environmental', 'Light', 'Story-Rich'];
 
-    const filteredGameIds = gameIds.map((g: { gameId: string }) => g.gameId);
+    // Games come from the in-memory catalogue; ordered by id to match the
+    // order the database used to return them in.
+    const idSet = new Set(gameIds.map(g => g.gameId as string));
+    const listGames = catalogue.games
+      .filter(g => idSet.has(g.id))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-    if (filteredGameIds.length === 0) {
-      const isSaved = user ? !!(await db.select().from(savedLists).where(and(eq(savedLists.userId, user.id), eq(savedLists.listId, list.id))).get()) : false;
-      const userRating = user ? (await db.select().from(listRatings).where(and(eq(listRatings.userId, user.id), eq(listRatings.listId, list.id))).get())?.rating || 0 : 0;
-
-      return NextResponse.json({
-        list: {
-          id: list.id,
-          title: list.title,
-          description: list.description,
-          creator: list.creator.username,
-          averageRating: list.averageRating || 0,
-          isSaved,
-          userRating,
-          isOwner: user?.id === list.userId
-        },
-        games: [],
-        total: 0
-      });
-    }
-
-    const conditions = [inArray(games.id, filteredGameIds)];
-
-    if (search) {
-      conditions.push(
-        or(
-          like(games.title, `%${search}%`),
-          like(games.description, `%${search}%`)
-        )!
-      );
-    }
-    
-    if (tagNames) {
-      const selectedTags = tagNames.split(',').slice(0, 20).map(t => sanitizeString(t)).filter(t => t.length > 0);
-      if (selectedTags.length > 0) {
-        const matchingGames = await db.selectDistinct({ gameId: gamesToTags.gameId })
-          .from(gamesToTags)
-          .leftJoin(tags, eq(gamesToTags.tagId, tags.id))
-          .where(inArray(tags.name, selectedTags));
-        
-        const tagGameIds = matchingGames.map((g: { gameId: string }) => g.gameId);
-        if (tagGameIds.length > 0) {
-          conditions.push(inArray(games.id, tagGameIds));
-        } else {
-          const isSaved = user ? !!(await db.select().from(savedLists).where(and(eq(savedLists.userId, user.id), eq(savedLists.listId, list.id))).get()) : false;
-          const userRating = user ? (await db.select().from(listRatings).where(and(eq(listRatings.userId, user.id), eq(listRatings.listId, list.id))).get())?.rating || 0 : 0;
-
-          return NextResponse.json({
-            list: {
-              id: list.id,
-              title: list.title,
-              description: list.description,
-              creator: list.creator.username,
-              averageRating: list.averageRating || 0,
-              isSaved,
-              userRating,
-              isOwner: user?.id === list.userId
-            },
-            games: [],
-            total: 0
-          });
-        }
-      }
-    }
-    
-    if (combat) {
-      const validCombat = ['Turn-Based', 'Real-Time', 'Auto-Battler'];
-      const combatTypes = combat.split(',').filter(c => validCombat.includes(c));
-      if (combatTypes.length > 0) {
-        conditions.push(inArray(games.combatType, combatTypes));
-      }
-    }
-    
-    if (narrative) {
-      const validNarrative = ['None', 'Environmental', 'Light', 'Story-Rich'];
-      const narrativeTypes = narrative.split(',').filter(n => validNarrative.includes(n));
-      if (narrativeTypes.length > 0) {
-        conditions.push(inArray(games.narrativePresence, narrativeTypes));
-      }
-    }
-    
-    if (rating) {
-      const ratingNum = parseFloat(rating);
-      if (!isNaN(ratingNum) && ratingNum >= 0 && ratingNum <= 5) {
-        conditions.push(gte(games.rating, ratingNum));
-      }
-    }
-    
-    const addStatCondition = (param: string | null, column: AnySQLiteColumn) => {
-      const num = parseFloat(param || '');
-      if (!isNaN(num) && num >= 0 && num <= 10) {
-        conditions.push(gte(column, num));
-      }
-    };
-
-    addStatCondition(complexityParam, games.complexity);
-    addStatCondition(difficultyParam, games.difficulty);
-    addStatCondition(replayabilityParam, games.replayability);
-    addStatCondition(synergyParam, games.synergyDepth);
-    addStatCondition(rngParam, games.rngReliance);
-    addStatCondition(friendlinessParam, games.userFriendliness);
-    
-    if (meta === 'true') conditions.push(eq(games.metaProgression, true));
-    if (deck === 'true') conditions.push(eq(games.steamDeckVerified, true));
-
-    const data = await db.query.games.findMany({
-      where: and(...conditions),
-      columns: gameCardColumns,
-      with: {
-        tags: {
-          limit: 3,
-          with: {
-            tag: true
-          }
-        }
-      }
+    const filtered = filterGames(listGames, {
+      search,
+      searchDescription: true,
+      tags: tagNames
+        ? tagNames.split(',').slice(0, 20).map(t => sanitizeString(t)).filter(t => t.length > 0)
+        : [],
+      combat: combat ? combat.split(',').filter(c => validCombat.includes(c)) : [],
+      narrative: narrative ? narrative.split(',').filter(n => validNarrative.includes(n)) : [],
+      minRating: rating ? parseBoundedNumber(rating, 5) : null,
+      complexity: parseBoundedNumber(searchParams.get('complexity'), 10),
+      difficulty: parseBoundedNumber(searchParams.get('difficulty'), 10),
+      replayability: parseBoundedNumber(searchParams.get('replayability'), 10),
+      synergy: parseBoundedNumber(searchParams.get('synergy'), 10),
+      rng: parseBoundedNumber(searchParams.get('rng'), 10),
+      friendliness: parseBoundedNumber(searchParams.get('friendliness'), 10),
+      meta: searchParams.get('meta') === 'true',
+      deck: searchParams.get('deck') === 'true',
     });
 
-    const formattedGames = data.map(game => ({
-      ...game,
-      tags: game.tags.map(t => ({ name: t.tag.name }))
-    }));
-
-    const isSaved = user ? !!(await db.select().from(savedLists).where(and(eq(savedLists.userId, user.id), eq(savedLists.listId, list.id))).get()) : false;
-    const userRating = user ? (await db.select().from(listRatings).where(and(eq(listRatings.userId, user.id), eq(listRatings.listId, list.id))).get())?.rating || 0 : 0;
+    const formattedGames = filtered.map(toListGame);
 
     return NextResponse.json({
-      list: {
-        id: list.id,
-        title: list.title,
-        description: list.description,
-        creator: list.creator.username,
-        averageRating: list.averageRating || 0,
-        isSaved,
-        userRating,
-        isOwner: user?.id === list.userId
-      },
+      list: listInfo,
       games: formattedGames,
       total: formattedGames.length
     });

@@ -25,6 +25,10 @@ interface GameCardProps {
 export function GameCard({ game, priority }: GameCardProps) {
   const router = useRouter();
   const isPending = game.status === "pending";
+  const href = `/games/${game.slug}`;
+  // Load the game page as soon as the pointer reaches the card, so the click
+  // that follows is instant.
+  const prefetch = () => router.prefetch(href);
 
   return (
     <div
@@ -32,7 +36,9 @@ export function GameCard({ game, priority }: GameCardProps) {
         "flex flex-col gap-6 cursor-pointer group sm:flex-row p-4 rounded-xl transition-colors",
         isPending && "bg-yellow-500/5 border border-yellow-500/20",
       )}
-      onClick={() => router.push(`/games/${game.slug}`)}
+      onClick={() => router.push(href)}
+      onMouseEnter={prefetch}
+      onTouchStart={prefetch}
     >
       <div className="relative w-full h-40 overflow-hidden bg-black rounded-lg sm:w-70 shrink-0">
         {game.steamAppId ? (

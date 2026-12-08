@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { users, favorites, ownedGames, lists, reviews, listItems, games } from '@/lib/schema';
-import { eq, desc, count, inArray } from 'drizzle-orm';
-import { getCurrentUser } from '@/lib/get-user';
+import { eq, desc, count } from 'drizzle-orm';
+import { getSessionUser } from '@/lib/get-user';
+import { getCatalogue } from '@/lib/catalogue';
 import { UserProfile, Game } from '@/lib/types';
-
-export const revalidate = 60;
 
 export async function GET(
   request: Request,
@@ -13,14 +12,15 @@ export async function GET(
 ) {
   const params = await props.params;
   const username = params.username.toLowerCase();
-  const currentUser = await getCurrentUser();
 
   if (!username) {
     return NextResponse.json({ error: 'Username required' }, { status: 400 });
   }
 
   try {
-    const targetUser = await db.query.users.findFirst({
+    const [currentUser, targetUser] = await Promise.all([
+      getSessionUser(),
+      db.query.users.findFirst({
       where: eq(users.username, username),
       columns: {
         id: true,
@@ -40,7 +40,8 @@ export async function GET(
           }
         }
       }
-    });
+      }),
+    ]);
 
     if (!targetUser) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
@@ -49,7 +50,7 @@ export async function GET(
     const isOwner = currentUser?.id === targetUser.id;
 
     // Parallel fetch of all related data using optimized indexes
-    const [favoritesData, ownedData, createdLists, reviewsData] = await Promise.all([
+    const [favoritesData, ownedData, createdLists, reviewsData, listItemCounts, listItemsByList, catalogue] = await Promise.all([
       db.select({ gameId: favorites.gameId }).from(favorites).where(eq(favorites.userId, targetUser.id)),
       db.select({ gameId: ownedGames.gameId }).from(ownedGames).where(eq(ownedGames.userId, targetUser.id)),
       
@@ -90,53 +91,45 @@ export async function GET(
       .from(reviews)
       .innerJoin(games, eq(reviews.gameId, games.id))
       .where(eq(reviews.userId, targetUser.id))
-      .orderBy(desc(reviews.date))
+      .orderBy(desc(reviews.date)),
+
+      // Item counts for every list this user created
+      db.select({
+        listId: listItems.listId,
+        count: count()
+      })
+      .from(listItems)
+      .innerJoin(lists, eq(listItems.listId, lists.id))
+      .where(eq(lists.userId, targetUser.id))
+      .groupBy(listItems.listId),
+
+      // Preview games for those lists (trimmed to 4 per list below)
+      db.select({
+        listId: listItems.listId,
+        gameId: listItems.gameId,
+        gameSlug: games.slug,
+        gameTitle: games.title,
+        order: listItems.order,
+      })
+      .from(listItems)
+      .innerJoin(lists, eq(listItems.listId, lists.id))
+      .innerJoin(games, eq(listItems.gameId, games.id))
+      .where(eq(lists.userId, targetUser.id))
+      .orderBy(listItems.order),
+
+      getCatalogue(),
     ]);
 
-    const allGameIds = [
-      ...favoritesData.map(f => f.gameId),
-      ...ownedData.map(o => o.gameId)
-    ];
-
-    // OPTIMIZATION: Only fetch what MiniGameCard needs (id, slug, title, image)
-    // No description, stats, or other heavy columns
-    const gamesData = allGameIds.length > 0 ? await db.select({
-      id: games.id,
-      slug: games.slug,
-      title: games.title,
-      steamAppId: games.steamAppId,
-    })
-    .from(games)
-    .where(inArray(games.id, allGameIds)) : [];
-
+    // Only what MiniGameCard needs (id, slug, title, image), read from the
+    // in-memory catalogue instead of another query.
     const gamesMap: Record<string, Game> = {};
-    gamesData.forEach(game => {
-      // @ts-expect-error Partial game object sufficient for UI
-      gamesMap[game.id] = { ...game, tags: [] };
-    });
-
-    // Efficiently fetch list item counts
-    const listItemCounts = createdLists.length > 0 ? await db.select({
-      listId: listItems.listId,
-      count: count()
-    })
-    .from(listItems)
-    .where(inArray(listItems.listId, createdLists.map(l => l.id)))
-    .groupBy(listItems.listId) : [];
-
-    // Efficiently fetch preview games for lists (limit 4 per list)
-    const listItemsByList = createdLists.length > 0 ? await db.select({
-      listId: listItems.listId,
-      gameId: listItems.gameId,
-      gameSlug: games.slug,
-      gameTitle: games.title,
-      order: listItems.order,
-    })
-    .from(listItems)
-    .innerJoin(games, eq(listItems.gameId, games.id))
-    .where(inArray(listItems.listId, createdLists.map(l => l.id)))
-    .orderBy(listItems.order)
-    .limit(4 * createdLists.length) : [];
+    for (const { gameId } of [...favoritesData, ...ownedData]) {
+      const game = catalogue.byId.get(gameId);
+      if (game && !gamesMap[gameId]) {
+        // @ts-expect-error Partial game object sufficient for UI
+        gamesMap[gameId] = { id: game.id, slug: game.slug, title: game.title, steamAppId: game.steamAppId, tags: [] };
+      }
+    }
 
     const itemsByListId: Record<string, { id: string; slug: string; title: string; image: string }[]> = {};
     listItemsByList.forEach(item => {

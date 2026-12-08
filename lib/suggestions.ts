@@ -1,6 +1,40 @@
 import { db } from '@/lib/db';
-import { games, tags, gamesToTags, pricePoints, externalRatings } from '@/lib/schema';
+import { games, tags, gamesToTags, pricePoints, externalRatings, suggestions, users } from '@/lib/schema';
 import { eq, and } from 'drizzle-orm';
+import { unstable_cache, revalidateTag } from 'next/cache';
+
+const suggestionsTag = (gameId: string) => `suggestions:${gameId}`;
+
+/**
+ * Pending community edits for a game. Most games have none, so this is cached
+ * and only refetched after a suggestion is created or voted on.
+ */
+export function getPendingSuggestions(gameId: string) {
+  return unstable_cache(
+    () => db.select({
+      id: suggestions.id,
+      targetField: suggestions.targetField,
+      operation: suggestions.operation,
+      originalValue: suggestions.originalValue,
+      suggestedValue: suggestions.suggestedValue,
+      voteCount: suggestions.voteCount,
+      createdAt: suggestions.createdAt,
+      suggester: users.username,
+    })
+    .from(suggestions)
+    .leftJoin(users, eq(suggestions.userId, users.id))
+    .where(and(
+      eq(suggestions.gameId, gameId),
+      eq(suggestions.status, 'pending')
+    )),
+    ['pending-suggestions', gameId],
+    { revalidate: 300, tags: [suggestionsTag(gameId)] }
+  )();
+}
+
+export function invalidateSuggestions(gameId: string) {
+  revalidateTag(suggestionsTag(gameId), { expire: 0 });
+}
 
 interface SuggestionData {
   gameId: string;

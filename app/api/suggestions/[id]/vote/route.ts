@@ -3,7 +3,8 @@ import { db } from '@/lib/db';
 import { suggestions, suggestionVotes } from '@/lib/schema';
 import { eq, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { applyChange } from '@/lib/suggestions';
+import { applyChange, invalidateSuggestions } from '@/lib/suggestions';
+import { invalidateGameById } from '@/lib/game-queries';
 import { isValidVote } from '@/lib/validation';
 
 const APPROVAL_THRESHOLD = 3;
@@ -67,12 +68,16 @@ export async function POST(
             originalValue: suggestion.originalValue
         });
         await db.update(suggestions).set({ status: 'approved' }).where(eq(suggestions.id, suggestionId));
+        invalidateSuggestions(suggestion.gameId);
+        await invalidateGameById(suggestion.gameId);
         return NextResponse.json({ success: true, status: 'approved' });
     } else if (newCount <= -APPROVAL_THRESHOLD) {
         await db.update(suggestions).set({ status: 'rejected' }).where(eq(suggestions.id, suggestionId));
+        invalidateSuggestions(suggestion.gameId);
         return NextResponse.json({ success: true, status: 'rejected' });
     }
 
+    invalidateSuggestions(suggestion.gameId);
     return NextResponse.json({ success: true, status: 'pending' });
 
   } catch (error) {

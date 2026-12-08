@@ -11,11 +11,15 @@ interface MiniGameCardProps {
 
 export function MiniGameCard({ game }: MiniGameCardProps) {
   const router = useRouter();
+  const href = `/games/${game.slug}`;
+  const prefetch = () => router.prefetch(href);
 
   return (
     <div
       className="relative h-32 overflow-hidden transition-all duration-300 border border-transparent rounded-lg shadow-sm cursor-pointer group w-44 hover:shadow-xl hover:border-primary/50 shrink-0"
-      onClick={() => router.push(`/games/${game.slug}`)}
+      onClick={() => router.push(href)}
+      onMouseEnter={prefetch}
+      onTouchStart={prefetch}
     >
       <div className="absolute inset-0 bg-black">
         {game.steamAppId ? (
@@ -24,6 +28,7 @@ export function MiniGameCard({ game }: MiniGameCardProps) {
             alt={game.title}
             fill
             className="object-cover transition-transform duration-500 group-hover:scale-105 opacity-80 group-hover:opacity-100"
+            sizes="176px"
           />
         ) : (
           <div className="flex items-center justify-center w-full h-full bg-secondary">

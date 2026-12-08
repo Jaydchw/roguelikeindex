@@ -1,16 +1,30 @@
-"use client";
-
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
-import { GameControllerIcon, ArrowRightIcon } from "@phosphor-icons/react";
+import {
+  GameControllerIcon,
+  ArrowRightIcon,
+} from "@phosphor-icons/react/dist/ssr";
 import { Header } from "@/components/ui/header";
+import { getTotalGames } from "@/lib/game-queries";
+import gridManifest from "@/public/game-images/grid-manifest.json";
+
+// Rendered on the server and cached: the page arrives with the artwork grid
+// and game count already in the HTML instead of fetching them after load.
+export const revalidate = 3600;
 
 interface GridGame {
   id: string;
   slug: string;
   image: string | null;
+}
+
+function loadGridGames(): GridGame[] {
+  // The manifest has been both a bare array and an object with a games array.
+  const manifest = gridManifest as unknown;
+  if (Array.isArray(manifest)) return manifest as GridGame[];
+  const games = (manifest as { games?: unknown } | null)?.games;
+  return Array.isArray(games) ? (games as GridGame[]) : [];
 }
 
 function Column({
@@ -52,46 +66,12 @@ function Column({
   );
 }
 
-export default function Home() {
-  const [games, setGames] = useState<GridGame[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchManifest = fetch("/game-images/grid-manifest.json")
-      .then((res) => res.json())
-      .catch((e) => {
-        console.error("Failed to load grid manifest:", e);
-        return [];
-      });
-
-    const fetchCount = fetch("/api/games/grid")
-      .then((res) => res.json())
-      .catch(() => ({ totalCount: 0 }));
-
-    Promise.all([fetchManifest, fetchCount]).then(([manifestData, apiData]) => {
-      // Handle manifestData being an array (your current format) OR an object
-      let loadedGames: GridGame[] = [];
-
-      if (Array.isArray(manifestData)) {
-        loadedGames = manifestData;
-      } else if (manifestData && Array.isArray(manifestData.games)) {
-        loadedGames = manifestData.games;
-      }
-
-      if (loadedGames.length > 0) {
-        setGames(loadedGames);
-      }
-
-      if (apiData.totalCount) {
-        setTotalCount(apiData.totalCount);
-      }
-      setLoading(false);
-    });
-  }, []);
+export default async function Home() {
+  const games = loadGridGames();
+  const totalCount = await getTotalGames().catch(() => 0);
 
   // Use real games if available, otherwise generate placeholders for the visual effect
-  const displayGames =
+  const displayGames: GridGame[] =
     games.length > 0
       ? games
       : Array.from({ length: 49 }).map((_, i) => ({
@@ -101,7 +81,7 @@ export default function Home() {
         }));
 
   // Split games into 7 columns for desktop coverage
-  const chunks = [];
+  const chunks: GridGame[][] = [];
   const chunkSize = Math.ceil(displayGames.length / 7);
   for (let i = 0; i < displayGames.length; i += chunkSize) {
     chunks.push(displayGames.slice(i, i + chunkSize));
@@ -167,9 +147,7 @@ export default function Home() {
                 className="text-primary"
                 size={16}
               />
-              {loading
-                ? "Loading database..."
-                : `Tracking ${totalCount.toLocaleString()} Games`}
+              {`Tracking ${totalCount.toLocaleString("en-US")} Games`}
             </span>
           </div>
 
@@ -187,22 +165,6 @@ export default function Home() {
           </div>
         </div>
       </main>
-
-      <style jsx global>{`
-        @keyframes marquee {
-          0% {
-            transform: translateY(0);
-          }
-          100% {
-            transform: translateY(-50%);
-          }
-        }
-        .animate-marquee {
-          animation-name: marquee;
-          animation-timing-function: linear;
-          animation-iteration-count: infinite;
-        }
-      `}</style>
     </div>
   );
 }

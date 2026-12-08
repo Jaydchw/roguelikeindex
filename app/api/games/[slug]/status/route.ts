@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { favorites, ownedGames, reviews } from '@/lib/schema';
 import { eq, and } from 'drizzle-orm';
-import { getCurrentUser } from '@/lib/get-user';
+import { getSessionUser } from '@/lib/get-user';
 import { getGameIdBySlug } from '@/lib/game-queries';
 
 export async function GET(
@@ -10,7 +10,7 @@ export async function GET(
   props: { params: Promise<{ slug: string }> }
 ) {
   const params = await props.params;
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return NextResponse.json({ favorited: false, owned: false, review: null });
 
   const gameId = await getGameIdBySlug(params.slug);

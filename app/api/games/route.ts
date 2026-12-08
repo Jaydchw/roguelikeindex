@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { games, gameBlobs, rateLimits, gamesToTags, tags } from '@/lib/schema';
-import { and, eq, gte, inArray, like, desc, asc, count, lt } from 'drizzle-orm';
-import { type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { unstable_cache } from 'next/cache';
+import { games, gameBlobs, rateLimits } from '@/lib/schema';
+import { and, eq, lt } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { getCachedHomepageGames } from '@/lib/game-queries';
+import { revalidatePath } from 'next/cache';
+import { invalidateGames } from '@/lib/game-queries';
+import { getGamesPage, parseBoundedNumber, type GameSort } from '@/lib/catalogue';
 import { 
   sanitizeString,
   isValidTitle,
@@ -14,16 +14,8 @@ import {
   hasProfanity 
 } from '@/lib/validation';
 
-export const revalidate = 60;
-
-const getCachedTotal = unstable_cache(
-  async () => {
-    const res = await db.select({ value: count() }).from(games);
-    return res[0]?.value || 0;
-  },
-  ['total-games-count'],
-  { revalidate: 3600 }
-);
+// Public, non-personalised data: let the CDN answer repeat requests.
+const LIST_CACHE_CONTROL = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
 
 async function processImage(entry: FormDataEntryValue | null): Promise<Buffer | null> {
   if (!entry) return null;
@@ -202,6 +194,11 @@ export async function POST(req: Request) {
       }
     }));
 
+    invalidateGames(slug);
+    for (const type of imageTypes) {
+      revalidatePath(`/api/games/${slug}/image/${type}`);
+    }
+
     return NextResponse.json({ success: true, slug });
   } catch (error) {
     console.error(error);
@@ -233,181 +230,36 @@ export async function GET(request: Request) {
   const deck = searchParams.get('deck');
   const sort = searchParams.get('sort') || 'rating';
 
-  const isDefaultView = page === 1 && 
-                        sort === 'rating' && 
-                        !search && 
-                        !tagNames && 
-                        !combat && 
-                        !narrative && 
-                        !rating && 
-                        !complexityParam && 
-                        !difficultyParam && 
-                        !replayabilityParam && 
-                        !synergyParam && 
-                        !rngParam && 
-                        !friendlinessParam &&
-                        !meta && 
-                        !deck;
+  const validSorts: GameSort[] = ['rating', 'newest', 'alphabetical', 'complexity'];
+  const sanitizedSort = validSorts.includes(sort as GameSort) ? (sort as GameSort) : 'rating';
 
-  if (isDefaultView) {
-    try {
-      const cachedData = await getCachedHomepageGames();
-      return NextResponse.json(cachedData);
-    } catch (e) {
-      console.error("Cache fetch failed, falling back to dynamic", e);
-    }
-  }
-
-  const validSorts = ['rating', 'newest', 'alphabetical', 'complexity'];
-  const sanitizedSort = validSorts.includes(sort) ? sort : 'rating';
+  const validCombat = ['Turn-Based', 'Real-Time', 'Auto-Battler'];
+  const validNarrative = ['None', 'Environmental', 'Light', 'Story-Rich'];
 
   try {
-    const conditions = [];
-
-    if (search) conditions.push(like(games.title, `%${search}%`));
-
-    if (tagNames) {
-      const selectedTags = tagNames.split(',').slice(0, 20).map(t => sanitizeString(t)).filter(t => t.length > 0);
-      if (selectedTags.length > 0) {
-        const subQuery = db.select({ gameId: gamesToTags.gameId })
-          .from(gamesToTags)
-          .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
-          .where(inArray(tags.name, selectedTags));
-          
-        conditions.push(inArray(games.id, subQuery));
-      }
-    }
-
-    if (combat) {
-      const validCombat = ['Turn-Based', 'Real-Time', 'Auto-Battler'];
-      const combatTypes = combat.split(',').filter(c => validCombat.includes(c));
-      if (combatTypes.length > 0) {
-        conditions.push(inArray(games.combatType, combatTypes));
-      }
-    }
-    
-    if (narrative) {
-      const validNarrative = ['None', 'Environmental', 'Light', 'Story-Rich'];
-      const narrativeTypes = narrative.split(',').filter(n => validNarrative.includes(n));
-      if (narrativeTypes.length > 0) {
-        conditions.push(inArray(games.narrativePresence, narrativeTypes));
-      }
-    }
-    
-    if (rating) {
-      const ratingNum = parseFloat(rating);
-      if (!isNaN(ratingNum) && ratingNum >= 0 && ratingNum <= 5) {
-        conditions.push(gte(games.rating, ratingNum));
-      }
-    }
-    
-    const addStatCondition = (param: string | null, column: AnySQLiteColumn) => {
-      const num = parseFloat(param || '');
-      if (!isNaN(num) && num >= 0 && num <= 10) {
-        conditions.push(gte(column, num));
-      }
-    };
-
-    addStatCondition(complexityParam, games.complexity);
-    addStatCondition(difficultyParam, games.difficulty);
-    addStatCondition(replayabilityParam, games.replayability);
-    addStatCondition(synergyParam, games.synergyDepth);
-    addStatCondition(rngParam, games.rngReliance);
-    addStatCondition(friendlinessParam, games.userFriendliness);
-    
-    if (meta === 'true') conditions.push(eq(games.metaProgression, true));
-    if (deck === 'true') conditions.push(eq(games.steamDeckVerified, true));
-
-    let orderBy;
-    switch (sanitizedSort) {
-      case 'newest':
-        orderBy = desc(games.releaseDate);
-        break;
-      case 'alphabetical':
-        orderBy = asc(games.title);
-        break;
-      case 'complexity':
-        orderBy = desc(games.complexity);
-        break;
-      default:
-        orderBy = desc(games.rating);
-    }
-
-    const offset = (page - 1) * limit;
-    
-    const gamesListIds = await db.select({ id: games.id })
-      .from(games)
-      .where(and(...conditions))
-      .limit(limit)
-      .offset(offset)
-      .orderBy(orderBy);
-
-    if (gamesListIds.length === 0) {
-      return NextResponse.json({ games: [], total: 0 });
-    }
-
-    const ids = gamesListIds.map(g => g.id);
-
-    const gamesData = await db.select({
-      id: games.id,
-      slug: games.slug,
-      title: games.title,
-      description: games.description,
-      combatType: games.combatType,
-      narrativePresence: games.narrativePresence,
-      avgRunLength: games.avgRunLength,
-      difficulty: games.difficulty,
-      rating: games.rating,
-      steamAppId: games.steamAppId,
-      steamDeckVerified: games.steamDeckVerified,
-      status: games.status, 
-    })
-    .from(games)
-    .where(inArray(games.id, ids));
-
-    const tagsData = await db.select({
-      gameId: gamesToTags.gameId,
-      name: tags.name
-    })
-    .from(gamesToTags)
-    .innerJoin(tags, eq(gamesToTags.tagId, tags.id))
-    .where(inArray(gamesToTags.gameId, ids));
-
-    const tagsMap: Record<string, { name: string }[]> = {};
-    tagsData.forEach(t => {
-      if (!tagsMap[t.gameId]) tagsMap[t.gameId] = [];
-      if (tagsMap[t.gameId].length < 3) {
-        tagsMap[t.gameId].push({ name: t.name });
-      }
+    // Filtering, sorting and paging all happen against the in-memory
+    // catalogue, so no query string combination needs a database round trip.
+    const result = await getGamesPage(page, limit, sanitizedSort, {
+      search,
+      tags: tagNames
+        ? tagNames.split(',').slice(0, 20).map(t => sanitizeString(t)).filter(t => t.length > 0)
+        : [],
+      combat: combat ? combat.split(',').filter(c => validCombat.includes(c)) : [],
+      narrative: narrative ? narrative.split(',').filter(n => validNarrative.includes(n)) : [],
+      minRating: rating ? parseBoundedNumber(rating, 5) : null,
+      complexity: parseBoundedNumber(complexityParam, 10),
+      difficulty: parseBoundedNumber(difficultyParam, 10),
+      replayability: parseBoundedNumber(replayabilityParam, 10),
+      synergy: parseBoundedNumber(synergyParam, 10),
+      rng: parseBoundedNumber(rngParam, 10),
+      friendliness: parseBoundedNumber(friendlinessParam, 10),
+      meta: meta === 'true',
+      deck: deck === 'true',
     });
 
-    const gamesMap = new Map(gamesData.map(g => [g.id, g]));
-    const sortedGames = ids.map(id => gamesMap.get(id)!);
-
-    const formattedData = sortedGames.map(game => ({
-      ...game,
-      tags: tagsMap[game.id] || []
-    }));
-
-    let total = 0;
-    const hasActiveFilters = search || tagNames || combat || narrative || rating || complexityParam || 
-                             difficultyParam || replayabilityParam || synergyParam || rngParam || friendlinessParam ||
-                             meta || deck;
-
-    if (hasActiveFilters) {
-      const totalResult = await db.select({ value: count() })
-        .from(games)
-        .where(and(...conditions));
-      total = totalResult[0]?.value || 0;
-    } else {
-      total = await getCachedTotal();
-    }
-
-    return NextResponse.json({
-      games: formattedData,
-      total: total
+    return NextResponse.json(result, {
+      headers: { 'Cache-Control': LIST_CACHE_CONTROL },
     });
-
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: 'Error fetching games' }, { status: 500 });

@@ -2,13 +2,13 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { lists, listItems, savedLists, games } from '@/lib/schema';
 import { eq, desc, count, and } from 'drizzle-orm';
-import { getCurrentUser } from '@/lib/get-user';
+import { getCurrentUser, getSessionUser } from '@/lib/get-user';
 import { sanitizeString, isValidTitle, isValidDescription, hasProfanity } from '@/lib/validation';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
@@ -27,30 +27,31 @@ export async function GET(req: Request) {
     .orderBy(desc(lists.createdAt));
 
     const listsWithStats = await Promise.all(userLists.map(async (list) => {
-      const gameCountRes = await db.select({ value: count() })
+      const [gameCountRes, saveCountRes, previewGames, entry] = await Promise.all([
+        db.select({ value: count() })
+          .from(listItems)
+          .where(eq(listItems.listId, list.id)),
+
+        db.select({ value: count() })
+          .from(savedLists)
+          .where(eq(savedLists.listId, list.id)),
+
+        db.select({
+          slug: games.slug,
+        })
         .from(listItems)
-        .where(eq(listItems.listId, list.id));
-      
-      const saveCountRes = await db.select({ value: count() })
-        .from(savedLists)
-        .where(eq(savedLists.listId, list.id));
+        .innerJoin(games, eq(listItems.gameId, games.id))
+        .where(eq(listItems.listId, list.id))
+        .limit(4)
+        .orderBy(listItems.order),
 
-      const previewGames = await db.select({
-        slug: games.slug,
-      })
-      .from(listItems)
-      .innerJoin(games, eq(listItems.gameId, games.id))
-      .where(eq(listItems.listId, list.id))
-      .limit(4)
-      .orderBy(listItems.order);
-
-      let hasGame = false;
-      if (gameIdToCheck) {
-        const entry = await db.select().from(listItems)
-          .where(and(eq(listItems.listId, list.id), eq(listItems.gameId, gameIdToCheck)))
-          .get();
-        hasGame = !!entry;
-      }
+        gameIdToCheck
+          ? db.select().from(listItems)
+              .where(and(eq(listItems.listId, list.id), eq(listItems.gameId, gameIdToCheck)))
+              .get()
+          : Promise.resolve(undefined),
+      ]);
+      const hasGame = !!entry;
 
       return {
         ...list,

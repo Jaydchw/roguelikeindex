@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { games, reviews, rateLimits } from '@/lib/schema';
 import { eq, and, lt } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { revalidateTag } from 'next/cache';
+import { invalidateGames } from '@/lib/game-queries';
 import { 
   sanitizeString,
   isValidRating,
@@ -248,7 +248,7 @@ export async function POST(
 
   await updateGameStats(game.id);
   
-  revalidateTag('games', 'max');
+  invalidateGames(params.slug);
 
   return NextResponse.json({ review: result });
 }
@@ -268,7 +268,7 @@ export async function DELETE(
 
   await updateGameStats(game.id);
   
-  revalidateTag('games', 'max');
+  invalidateGames(params.slug);
 
   return NextResponse.json({ success: true });
 }

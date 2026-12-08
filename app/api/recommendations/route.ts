@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { reviews, games, gamesToTags, tags } from '@/lib/schema';
 import { eq, and, inArray, gte, desc, count, avg, isNotNull } from 'drizzle-orm';
-import { getCurrentUser } from '@/lib/get-user';
+import { getSessionUser } from '@/lib/get-user';
 import { unstable_cache } from 'next/cache';
 
 export const dynamic = 'force-dynamic';
@@ -159,7 +159,7 @@ const getCachedRecommendations = unstable_cache(
 );
 
 export async function GET() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {

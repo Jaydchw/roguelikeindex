@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { users } from '@/lib/schema';
 import { eq, ne, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { hashPassword, verifyPassword } from '@/lib/auth';
+import { hashPassword, verifyPassword, signToken } from '@/lib/auth';
 import { 
   sanitizeString, 
   isValidUsername, 
@@ -87,7 +87,26 @@ export async function PATCH(req: Request) {
       await db.update(users).set(updates).where(eq(users.id, user.id));
     }
 
-    return NextResponse.json({ success: true });
+    const response = NextResponse.json({ success: true });
+
+    // The session token carries the email and username, so re-issue it when
+    // either changes; otherwise the old token would stop matching the account.
+    if (updates.username || updates.email) {
+      const token = await signToken({
+        id: user.id,
+        email: updates.email ?? user.email,
+        name: updates.username ?? user.name,
+      });
+      response.cookies.set('token', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 86400,
+        path: '/',
+      });
+    }
+
+    return response;
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: 'Update failed' }, { status: 500 });

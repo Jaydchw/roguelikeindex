@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { games, gameApprovals } from '@/lib/schema';
 import { eq, sql, and } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
+import { invalidateGames } from '@/lib/game-queries';
 
 const APPROVAL_THRESHOLD = 5;
 
@@ -48,6 +49,9 @@ export async function POST(
     .where(eq(games.id, game.id))
     .returning()
     .get();
+
+  // Approval votes and status are shown on the (cached) game page.
+  invalidateGames(params.slug);
 
   return NextResponse.json({ 
     success: true, 

@@ -3,7 +3,8 @@ import { db } from '@/lib/db';
 import { suggestions, games, rateLimits, usersToRoles, roles } from '@/lib/schema';
 import { eq, and, lt, sql } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/get-user';
-import { applyChange } from '@/lib/suggestions';
+import { applyChange, invalidateSuggestions } from '@/lib/suggestions';
+import { invalidateGames } from '@/lib/game-queries';
 import { 
   sanitizeString,
   isValidUrl,
@@ -156,6 +157,8 @@ export async function POST(
             status: 'approved'
         });
 
+        invalidateGames(params.slug);
+
         return NextResponse.json({ success: true, status: 'approved' });
     }
 
@@ -214,6 +217,8 @@ export async function POST(
       suggestedValue: suggestedSql,
       voteCount: 1 
     });
+
+    invalidateSuggestions(game.id);
 
     return NextResponse.json({ success: true, status: 'pending' });
   } catch (error) {

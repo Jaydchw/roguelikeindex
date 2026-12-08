@@ -1,48 +1,27 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { suggestions, users, suggestionVotes } from '@/lib/schema';
+import { suggestionVotes } from '@/lib/schema';
 import { eq, and, inArray } from 'drizzle-orm';
-import { getCurrentUser } from '@/lib/get-user';
+import { getSessionUser } from '@/lib/get-user';
 import { getGameIdBySlug } from '@/lib/game-queries';
+import { getPendingSuggestions } from '@/lib/suggestions';
 
 export async function GET(
   request: Request,
   props: { params: Promise<{ slug: string }> }
 ) {
   const params = await props.params;
-  const user = await getCurrentUser();
+  const [user, gameId] = await Promise.all([
+    getSessionUser(),
+    getGameIdBySlug(params.slug),
+  ]);
 
-  const gameId = await getGameIdBySlug(params.slug);
   if (!gameId) return NextResponse.json({ error: 'Game not found' }, { status: 404 });
 
-  const pendingSuggestions = await db.select({
-    id: suggestions.id,
-    targetField: suggestions.targetField,
-    operation: suggestions.operation,
-    originalValue: suggestions.originalValue,
-    suggestedValue: suggestions.suggestedValue,
-    voteCount: suggestions.voteCount,
-    userId: suggestions.userId,
-    createdAt: suggestions.createdAt,
-  })
-  .from(suggestions)
-  .where(and(
-    eq(suggestions.gameId, gameId),
-    eq(suggestions.status, 'pending')
-  ));
+  const pendingSuggestions = await getPendingSuggestions(gameId);
 
   if (pendingSuggestions.length === 0) {
     return NextResponse.json({ suggestions: [], votedIds: [] });
-  }
-
-  const userIds = [...new Set(pendingSuggestions.map(s => s.userId).filter(Boolean))];
-  
-  let userMap: Record<string, string> = {};
-  if (userIds.length > 0) {
-    const usersData = await db.select({ id: users.id, username: users.username })
-      .from(users)
-      .where(inArray(users.id, userIds));
-    userMap = Object.fromEntries(usersData.map(u => [u.id, u.username]));
   }
 
   let votedIds: string[] = [];
@@ -68,7 +47,7 @@ export async function GET(
     originalValue: s.originalValue,
     suggestedValue: s.suggestedValue,
     voteCount: s.voteCount,
-    suggester: userMap[s.userId] || 'Unknown',
+    suggester: s.suggester || 'Unknown',
     createdAt: s.createdAt,
   }));
 
